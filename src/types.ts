@@ -1473,7 +1473,15 @@ export interface PluginSource {
 }
 
 export type RuleParamDecl =
-  | { id: string; type: "string"; label: import("@/plugins/manifest").LocalizedText; default?: string; optional?: boolean }
+  | {
+      id: string;
+      type: "string";
+      label: import("@/plugins/manifest").LocalizedText;
+      default?: string;
+      optional?: boolean;
+      /** 联网搜索插件: 该参数作为 model backend 的模型名, 关联这条订阅参数以从订阅模型列表下拉选择 */
+      model_subscription_param?: string;
+    }
   | { id: string; type: "number"; label: import("@/plugins/manifest").LocalizedText; default?: number; optional?: boolean; min?: number; max?: number }
   | { id: string; type: "bool"; label: import("@/plugins/manifest").LocalizedText; default?: boolean; optional?: boolean }
   | {

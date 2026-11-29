@@ -5,8 +5,7 @@
  * --accent* / --ok / --warn / --err), 按钮复用全局 .btn / .card, 圆角 --r-sm / --r-md / --r-lg。
  * ============================================================ */
 
-.page-header.vm-page-head { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; }
-.page-header.vm-page-head .subtitle { max-width: 640px; }
+.page-header.vm-page-head { display: flex; flex-direction: column; align-items: center; text-align: center; }
 
 /* ---------- 居中大号分段切换 ---------- */
 .vm-tabs-wrap { display: flex; justify-content: center; margin: 6px 0 22px; }

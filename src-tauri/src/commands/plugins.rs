@@ -292,7 +292,28 @@ pub(crate) fn redact_notifier_params(
 enum LoadedDecls {
     Rules(Vec<ParamDecl>),
     Notifier(Vec<NotifierParamDecl>),
-    Search(Vec<SearchParamDecl>),
+    Search(SearchPlugin),
+}
+
+/// 序列化联网搜索插件参数声明: 若有 `backends.model`, 为其模型参数标出关联的订阅参数 id,
+/// 让设置弹窗在允许手写的同时能从所选订阅的模型列表下拉选择。
+fn serialize_search_param_decls(plugin: &SearchPlugin) -> Vec<Value> {
+    let model_binding = plugin.model.as_ref().map(|m| (m.model.as_str(), m.key.as_str()));
+    plugin
+        .params
+        .iter()
+        .filter_map(|d| {
+            let mut val = serde_json::to_value(d).ok()?;
+            if let Some((model_id, sub_id)) = model_binding {
+                if d.id == model_id {
+                    if let Value::Object(ref mut map) = val {
+                        map.insert("model_subscription_param".into(), Value::String(sub_id.into()));
+                    }
+                }
+            }
+            Some(val)
+        })
+        .collect()
 }
 
 #[tauri::command]
@@ -313,7 +334,7 @@ pub async fn list_plugins(state: State<'_, AppState>) -> AppResult<Vec<Installed
                 }
             } else if rec.plugin_type == "search" {
                 if let Ok(p) = read_search_plugin(&dir, &rec.id) {
-                    decls.insert(rec.id.clone(), LoadedDecls::Search(p.params));
+                    decls.insert(rec.id.clone(), LoadedDecls::Search(p));
                 }
             }
         }
@@ -360,12 +381,12 @@ pub async fn list_plugins(state: State<'_, AppState>) -> AppResult<Vec<Installed
                         secret_params_set,
                     }
                 }
-                Some(LoadedDecls::Search(decls)) => {
-                    let missing_params = match resolve_search_params(decls, &raw_params) {
+                Some(LoadedDecls::Search(plugin)) => {
+                    let missing_params = match resolve_search_params(&plugin.params, &raw_params) {
                         Ok(_) => Vec::new(),
                         Err(issues) => issues.into_iter().map(|i| i.path).collect(),
                     };
-                    let param_decls = decls.iter().filter_map(|d| serde_json::to_value(d).ok()).collect();
+                    let param_decls = serialize_search_param_decls(plugin);
                     InstalledPluginView {
                         record,
                         enabled,
@@ -1021,7 +1042,7 @@ pub async fn install_staged_plugin(
         let new_decls = match rec.plugin_type.as_str() {
             "rules" => read_rules_plugin(&dir, &rec.id).ok().map(|p| LoadedDecls::Rules(p.params)),
             "notifier" => read_notifier_plugin(&dir, &rec.id).ok().map(|p| LoadedDecls::Notifier(p.params)),
-            "search" => read_search_plugin(&dir, &rec.id).ok().map(|p| LoadedDecls::Search(p.params)),
+            "search" => read_search_plugin(&dir, &rec.id).ok().map(LoadedDecls::Search),
             _ => None,
         };
         Ok((rec, (expanded, new_decls)))
@@ -1034,7 +1055,7 @@ pub async fn install_staged_plugin(
             let params_broken = match disable_check.1.as_ref() {
                 Some(LoadedDecls::Rules(decls)) => resolve_params(decls, &user).is_err(),
                 Some(LoadedDecls::Notifier(decls)) => resolve_notifier_params(decls, &user).is_err(),
-                Some(LoadedDecls::Search(decls)) => resolve_search_params(decls, &user).is_err(),
+                Some(LoadedDecls::Search(plugin)) => resolve_search_params(&plugin.params, &user).is_err(),
                 None => false,
             };
             if disable_check.0 || params_broken {
@@ -1202,5 +1223,52 @@ mod tests {
             true,
         )
         .is_ok());
+    }
+
+    #[test]
+    fn search_param_decls_mark_model_subscription_binding() {
+        let model_plugin = cc_router_plugin_spec::search_plugin::parse(
+            r#"{
+                "searchApi": 1,
+                "params": [
+                    { "id": "key", "type": "subscription", "label": "Subscription" },
+                    { "id": "model", "type": "string", "default": "deepseek-flash", "label": "Model" },
+                    { "id": "thinking", "type": "bool", "default": false, "label": "Thinking" }
+                ],
+                "backends": {
+                    "model": { "key": "key", "model": "model", "thinking": "thinking" }
+                }
+            }"#,
+        )
+        .unwrap()
+        .0;
+        let decls = serialize_search_param_decls(&model_plugin);
+        let model_decl = decls.iter().find(|v| v["id"] == "model").unwrap();
+        assert_eq!(model_decl["model_subscription_param"], "key");
+        let key_decl = decls.iter().find(|v| v["id"] == "key").unwrap();
+        assert!(key_decl.get("model_subscription_param").is_none());
+
+        let api_only = cc_router_plugin_spec::search_plugin::parse(
+            r#"{
+                "searchApi": 1,
+                "params": [
+                    { "id": "key", "type": "subscription", "providers": ["moonshot"], "label": "Subscription" },
+                    { "id": "count", "type": "number", "min": 1, "max": 20, "default": 8, "label": "Count" }
+                ],
+                "backends": {
+                    "api": {
+                        "key": "key",
+                        "endpoints": { "moonshot": { "cn_endpoint": "https://api.moonshot.cn/v1/tools/search_pro" } },
+                        "auth": { "header": "authorization", "format": "Bearer {api_key}" },
+                        "body": { "text_query": { "from": "query" }, "limit": { "from": "params.count" } },
+                        "response": { "results": "$.search_results", "title": "$.title", "url": "$.url", "content": ["$.snippet"] }
+                    }
+                }
+            }"#,
+        )
+        .unwrap()
+        .0;
+        let api_decls = serialize_search_param_decls(&api_only);
+        assert!(api_decls.iter().all(|v| v.get("model_subscription_param").is_none()));
     }
 }

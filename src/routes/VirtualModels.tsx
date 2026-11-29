@@ -86,7 +86,6 @@ export function VirtualModelsPage() {
     <>
       <div className="page-header vm-page-head">
         <h1>{t("virtualModels.title")}</h1>
-        <div className="subtitle">{t(custom ? "customModels.subtitle" : "virtualModels.subtitle")}</div>
       </div>
 
       <div className="vm-tabs-wrap">

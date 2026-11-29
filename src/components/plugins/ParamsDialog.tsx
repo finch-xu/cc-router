@@ -1,13 +1,20 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { RefreshCw } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/Spinner";
 import { api } from "@/api/tauri";
 import { useT } from "@/i18n";
 import { errorText } from "@/lib/errorText";
+import { MODEL_RENDER_LIMIT, searchModels } from "@/lib/modelSearch";
 import { localized, type LocalizedText } from "@/plugins/manifest";
 import { runtime } from "@/runtime";
-import { useSubscriptions } from "@/hooks/useSubscriptions";
-import type { InstalledPlugin, NotifierDeliveryRecord, RuleParamDecl, RulesDryRunResult, SearchTestResult, SubscriptionDto } from "@/types";
+import { SUBSCRIPTIONS_KEY, useSubscriptions } from "@/hooks/useSubscriptions";
+import type { InstalledPlugin, ModelInfo, NotifierDeliveryRecord, RuleParamDecl, RulesDryRunResult, SearchTestResult, SubscriptionDto } from "@/types";
+
+/** Radix SelectItem 不允许 value=""; 可清空下拉用此 sentinel 代表空值 */
+const NONE_VALUE = "__none__";
 
 const VIRTUAL_MODEL_OPTIONS = [
   { value: "fable", label: "model-fable" },
@@ -275,55 +282,79 @@ export function ParamsDialog({
                       {hasSavedSecret && <span className="pg-badge ok">{t("plugins.params.secretSaved")}</span>}
                     </label>
                     {decl.type === "virtual_model" ? (
-                      <select
-                        id={`pg-param-${decl.id}`}
-                        className="input"
-                        value={typeof value === "string" ? value : ""}
-                        onChange={(e) => setDraft((prev) => ({ ...prev, [decl.id]: e.target.value }))}
-                      >
-                        {required && <option value="">{t("plugins.params.choose")}</option>}
-                        {VIRTUAL_MODEL_OPTIONS.map((o) => (
-                          <option key={o.value} value={o.value}>
-                            {o.label}
-                          </option>
-                        ))}
-                      </select>
+                      (() => {
+                        const current = typeof value === "string" ? value : "";
+                        const allowClear = !required;
+                        return (
+                          <Select
+                            value={current || (allowClear ? NONE_VALUE : "")}
+                            onValueChange={(v) => setDraft((prev) => ({ ...prev, [decl.id]: v === NONE_VALUE ? "" : v }))}
+                          >
+                            <SelectTrigger id={`pg-param-${decl.id}`}>
+                              <SelectValue placeholder={t("plugins.params.choose")} />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {allowClear && <SelectItem value={NONE_VALUE}>{t("plugins.params.choose")}</SelectItem>}
+                              {VIRTUAL_MODEL_OPTIONS.map((o) => (
+                                <SelectItem key={o.value} value={o.value}>
+                                  {o.label}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        );
+                      })()
                     ) : decl.type === "enum" ? (
-                      <select
-                        id={`pg-param-${decl.id}`}
-                        className="input"
-                        value={typeof value === "string" ? value : ""}
-                        onChange={(e) => setDraft((prev) => ({ ...prev, [decl.id]: e.target.value }))}
-                      >
-                        {required && <option value="">{t("plugins.params.choose")}</option>}
-                        {decl.values.map((v) => (
-                          <option key={v} value={v}>
-                            {localized(decl.value_labels?.[v], locale) || v}
-                          </option>
-                        ))}
-                      </select>
+                      (() => {
+                        const current = typeof value === "string" ? value : "";
+                        const allowClear = !required;
+                        return (
+                          <Select
+                            value={current || (allowClear ? NONE_VALUE : "")}
+                            onValueChange={(v) => setDraft((prev) => ({ ...prev, [decl.id]: v === NONE_VALUE ? "" : v }))}
+                          >
+                            <SelectTrigger id={`pg-param-${decl.id}`}>
+                              <SelectValue placeholder={t("plugins.params.choose")} />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {allowClear && <SelectItem value={NONE_VALUE}>{t("plugins.params.choose")}</SelectItem>}
+                              {decl.values.map((v) => (
+                                <SelectItem key={v} value={v}>
+                                  {localized(decl.value_labels?.[v], locale) || v}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        );
+                      })()
                     ) : decl.type === "subscription" ? (
                       (() => {
                         const choices = subscriptionChoices(decl, subscriptions.data ?? []);
                         const current = typeof value === "string" ? value : "";
                         const missing = current !== "" && !choices.some((c) => c.id === current);
+                        const allowClear = !!decl.optional;
+                        const empty = choices.length === 0 && !missing;
                         return (
                           <>
-                            <select
-                              id={`pg-param-${decl.id}`}
-                              className="input"
-                              value={current}
-                              onChange={(e) => setDraft((prev) => ({ ...prev, [decl.id]: e.target.value }))}
+                            <Select
+                              value={current || (allowClear ? NONE_VALUE : "")}
+                              disabled={empty}
+                              onValueChange={(v) => setDraft((prev) => ({ ...prev, [decl.id]: v === NONE_VALUE ? "" : v }))}
                             >
-                              <option value="">{t("plugins.params.choose")}</option>
-                              {missing && <option value={current}>{t("plugins.params.subscriptionGone")}</option>}
-                              {choices.map((c) => (
-                                <option key={c.id} value={c.id}>
-                                  {c.display_name}
-                                  {c.enabled ? "" : ` (${t("subscriptions.st.off")})`}
-                                </option>
-                              ))}
-                            </select>
+                              <SelectTrigger id={`pg-param-${decl.id}`}>
+                                <SelectValue placeholder={t("plugins.params.choose")} />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {allowClear && <SelectItem value={NONE_VALUE}>{t("plugins.params.choose")}</SelectItem>}
+                                {missing && <SelectItem value={current}>{t("plugins.params.subscriptionGone")}</SelectItem>}
+                                {choices.map((c) => (
+                                  <SelectItem key={c.id} value={c.id}>
+                                    {c.display_name}
+                                    {c.enabled ? "" : ` (${t("subscriptions.st.off")})`}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
                             {choices.length === 0 && (
                               <div className="pg-param-hint">
                                 {decl.providers?.length
@@ -332,6 +363,21 @@ export function ParamsDialog({
                               </div>
                             )}
                           </>
+                        );
+                      })()
+                    ) : decl.type === "string" && decl.model_subscription_param ? (
+                      (() => {
+                        const subId = draft[decl.model_subscription_param];
+                        const linkedSub =
+                          typeof subId === "string" ? (subscriptions.data ?? []).find((s) => s.id === subId) : undefined;
+                        return (
+                          <SearchModelField
+                            id={`pg-param-${decl.id}`}
+                            value={typeof value === "string" ? value : ""}
+                            defaultValue={decl.default}
+                            subscription={linkedSub}
+                            onChange={(next) => setDraft((prev) => ({ ...prev, [decl.id]: next }))}
+                          />
                         );
                       })()
                     ) : decl.type === "secret" ? (
@@ -510,5 +556,157 @@ export function ParamsDialog({
         )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** 收集联网搜索模型字段的下拉候选: 订阅已拉取列表 → 示例模型 → 订阅槽位已配模型 → 插件默认模型 */
+function collectSubscriptionModels(sub: SubscriptionDto | undefined, defaultValue?: string): ModelInfo[] {
+  const byId = new Map<string, ModelInfo>();
+  for (const m of sub?.model_cache?.models ?? []) {
+    if (m.id && !byId.has(m.id)) byId.set(m.id, m);
+  }
+  for (const id of sub?.model_discovery.example_models ?? []) {
+    if (id && !byId.has(id)) byId.set(id, { id });
+  }
+  if (sub) {
+    for (const id of [sub.model_slots.fable, sub.model_slots.opus, sub.model_slots.sonnet, sub.model_slots.haiku, sub.model_slots.fallback]) {
+      if (id && !byId.has(id)) byId.set(id, { id });
+    }
+  }
+  if (defaultValue && !byId.has(defaultValue)) {
+    byId.set(defaultValue, { id: defaultValue });
+  }
+  return [...byId.values()];
+}
+
+/**
+ * 联网搜索插件的模型字段: 左侧输入框支持随时手写, 右侧下拉从所选订阅的模型列表中搜索点选,
+ * 订阅支持 model_discovery 时附带刷新按钮。
+ */
+function SearchModelField({
+  id,
+  value,
+  defaultValue,
+  subscription,
+  onChange,
+}: {
+  id: string;
+  value: string;
+  defaultValue?: string;
+  subscription: SubscriptionDto | undefined;
+  onChange: (next: string) => void;
+}) {
+  const { t } = useT();
+  const client = useQueryClient();
+  const discovery = useMutation({
+    mutationFn: api.refreshModelList,
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: SUBSCRIPTIONS_KEY });
+    },
+  });
+  const resetDiscovery = discovery.reset;
+  useEffect(() => {
+    resetDiscovery();
+  }, [subscription?.id, resetDiscovery]);
+
+  const models = useMemo(() => collectSubscriptionModels(subscription, defaultValue), [subscription, defaultValue]);
+  const inList = useMemo(() => models.some((m) => m.id === value), [models, value]);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!open || !query) return;
+    const timer = setTimeout(() => searchInputRef.current?.focus(), 0);
+    return () => clearTimeout(timer);
+  }, [open, query]);
+
+  const { shown, total } = searchModels(models, query.trim(), inList ? value : "");
+
+  return (
+    <>
+      <div className="pg-model-row">
+        <input
+          id={id}
+          type="text"
+          className="input mono"
+          value={value}
+          placeholder={defaultValue ?? t("modelSlot.modelIdPh")}
+          onChange={(e) => onChange(e.target.value)}
+        />
+        <Select
+          value={inList ? value : ""}
+          disabled={models.length === 0}
+          onValueChange={(v) => {
+            if (v) onChange(v);
+          }}
+          onOpenChange={(next) => {
+            setOpen(next);
+            if (next) {
+              setQuery("");
+              setTimeout(() => searchInputRef.current?.focus(), 0);
+            }
+          }}
+        >
+          <SelectTrigger
+            className="w-auto shrink-0"
+            aria-label={t("plugins.params.pickModel")}
+            title={models.length === 0 ? (subscription ? t("modelSlot.searchNoResult") : t("customModels.selectSubscription")) : undefined}
+          >
+            <span>{t("plugins.params.pickModel")}</span>
+          </SelectTrigger>
+          <SelectContent
+            align="end"
+            className="w-[320px] max-w-[85vw]"
+            header={
+              <input
+                ref={searchInputRef}
+                className="input"
+                style={{ fontSize: 12, padding: "6px 10px" }}
+                placeholder={t("modelSlot.searchPlaceholder")}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key !== "Escape") e.stopPropagation();
+                }}
+              />
+            }
+          >
+            {shown.map((m) => (
+              <SelectItem key={m.id} value={m.id} className="font-mono">
+                {m.display_name || m.id}
+              </SelectItem>
+            ))}
+            {total > MODEL_RENDER_LIMIT && (
+              <div style={{ padding: "8px 10px", fontSize: 12, color: "var(--ink-4)" }}>
+                {t("modelSlot.moreResults", { count: total - MODEL_RENDER_LIMIT })}
+              </div>
+            )}
+            {shown.length === 0 && (
+              <div style={{ padding: "8px 10px", fontSize: 12, color: "var(--ink-4)" }}>
+                {t("modelSlot.searchNoResult")}
+              </div>
+            )}
+          </SelectContent>
+        </Select>
+        {subscription?.model_discovery.enabled && (
+          <button
+            type="button"
+            className="btn sm pg-model-refresh"
+            title={t("customModels.discover")}
+            aria-label={t("customModels.discover")}
+            disabled={discovery.isPending}
+            onClick={() => discovery.mutate(subscription.id)}
+          >
+            <RefreshCw size={13} className={discovery.isPending ? "spin" : undefined} aria-hidden />
+          </button>
+        )}
+      </div>
+      {(discovery.isError || discovery.data?.kind === "manual_fallback") && (
+        <div className="pg-param-hint" role="status">
+          {t("customModels.discoveryFallback")}
+        </div>
+      )}
+    </>
   );
 }
