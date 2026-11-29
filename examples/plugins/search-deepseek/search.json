@@ -1,0 +1,134 @@
+{
+  "searchApi": 1,
+  "params": [
+    {
+      "id": "key",
+      "type": "subscription",
+      "providers": [
+        "deepseek"
+      ],
+      "label": {
+        "zh": "使用哪条 DeepSeek 订阅",
+        "zh-Hant": "使用哪個 DeepSeek 訂閱",
+        "en": "DeepSeek subscription to use",
+        "ja": "使用する DeepSeek サブスクリプション"
+      }
+    },
+    {
+      "id": "mode",
+      "type": "enum",
+      "values": [
+        "api",
+        "model"
+      ],
+      "default": "api",
+      "value_labels": {
+        "api": {
+          "zh": "搜索 API（推荐）",
+          "zh-Hant": "搜尋 API（建議）",
+          "en": "Search API (recommended)",
+          "ja": "検索 API（推奨）"
+        },
+        "model": {
+          "zh": "DeepSeek 模型搜索",
+          "zh-Hant": "DeepSeek 模型搜尋",
+          "en": "DeepSeek model search",
+          "ja": "DeepSeek モデルで検索"
+        }
+      },
+      "label": {
+        "zh": "搜索方式",
+        "zh-Hant": "搜尋方式",
+        "en": "How to search",
+        "ja": "検索方法"
+      }
+    },
+    {
+      "id": "count",
+      "type": "number",
+      "min": 1,
+      "max": 50,
+      "default": 10,
+      "label": {
+        "zh": "每次返回结果数（搜索 API）",
+        "zh-Hant": "每次回傳結果數（搜尋 API）",
+        "en": "Results per search (Search API)",
+        "ja": "1 回の検索結果数（検索 API）"
+      }
+    },
+    {
+      "id": "model",
+      "type": "string",
+      "default": "deepseek-flash",
+      "label": {
+        "zh": "模型（模型搜索）",
+        "zh-Hant": "模型（模型搜尋）",
+        "en": "Model (model search)",
+        "ja": "モデル（モデル検索）"
+      }
+    },
+    {
+      "id": "thinking",
+      "type": "bool",
+      "default": false,
+      "label": {
+        "zh": "保留思考（模型搜索，更慢、更费 token）",
+        "zh-Hant": "保留思考（模型搜尋，較慢、較耗 token）",
+        "en": "Keep thinking (model search; slower, more tokens)",
+        "ja": "思考を残す（モデル検索、遅くトークンも多い）"
+      }
+    }
+  ],
+  "mode": "mode",
+  "backends": {
+    "api": {
+      "key": "key",
+      "endpoints": {
+        "deepseek": {
+          "anthropic_endpoint": "https://api.deepseek.com/v1/tools/search"
+        }
+      },
+      "auth": {
+        "header": "authorization",
+        "format": "Bearer {api_key}"
+      },
+      "body": {
+        "query": {
+          "from": "query",
+          "max_chars": 128
+        },
+        "ori_question": {
+          "from": "question",
+          "max_chars": 128,
+          "optional": true
+        },
+        "count": {
+          "from": "params.count"
+        }
+      },
+      "domain_filter": {
+        "mode": "query_operator",
+        "template": "site:{domain}"
+      },
+      "response": {
+        "results": "$.results",
+        "title": "$.title",
+        "url": "$.url",
+        "content": [
+          "$.summary",
+          "$.snippet"
+        ],
+        "page_age": "$.date",
+        "sort_desc": "$.rerank_score",
+        "empty_on_status": [
+          404
+        ]
+      }
+    },
+    "model": {
+      "key": "key",
+      "model": "model",
+      "thinking": "thinking"
+    }
+  }
+}

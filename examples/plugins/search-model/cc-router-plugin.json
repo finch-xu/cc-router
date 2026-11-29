@@ -1,0 +1,22 @@
+{
+  "manifest": 1,
+  "id": "search-model",
+  "type": "search",
+  "version": "1.0.0",
+  "name": {
+    "zh": "自选模型联网搜索",
+    "zh-Hant": "自選模型聯網搜尋",
+    "en": "Web search with a model you choose",
+    "ja": "選んだモデルで Web 検索"
+  },
+  "description": {
+    "zh": "接管 Claude Code 的联网搜索请求，统一交给你选的一个订阅和模型，由它在服务端搜索。适合主力模型不支持联网搜索、但另有支持的订阅（如 Anthropic 官方、DeepSeek）的情况。",
+    "zh-Hant": "接管 Claude Code 的聯網搜尋請求，統一交給你選的一個訂閱和模型，由它在伺服器端搜尋。適合主力模型不支援聯網搜尋、但另有支援的訂閱（如 Anthropic 官方、DeepSeek）的情況。",
+    "en": "Takes over Claude Code's web search requests and sends them all to one subscription and model you choose, which searches server-side. Useful when your main model can't search but another subscription (such as Anthropic or DeepSeek) can.",
+    "ja": "Claude Code の Web 検索リクエストを引き受け、選んだ 1 つのサブスクリプションとモデルにまとめて送り、サーバー側で検索させます。メインのモデルは検索できないが、別に対応したサブスクリプション（Anthropic 公式や DeepSeek など）がある場合に便利です。"
+  },
+  "author": "cc-router",
+  "license": "MIT",
+  "entry": "search.json",
+  "assets": []
+}

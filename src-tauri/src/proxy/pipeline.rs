@@ -200,6 +200,23 @@ pub async fn dispatch(
     is_streaming: bool,
     ctx: &ClientContext,
 ) -> AppResult<Response> {
+    // 联网搜索插件 (spec 2026-11-28 §4): 客户端直接写 `model-<搜索插件 id>` 时只收搜索请求;
+    // 有启用的搜索插件时, 搜索子请求在规则钩子之后被接管。
+    let search_registry = state.search();
+    let explicit_search = search_registry.by_vm_name(model).cloned();
+    let search_shape = if explicit_search.is_some() || search_registry.has_active() {
+        crate::proxy::search_fulfill::search_shape(ctx.entry_kind, &request_body)
+    } else {
+        None
+    };
+    if let (Some(p), None) = (&explicit_search, &search_shape) {
+        return Ok(crate::proxy::handler::error_response(
+            StatusCode::BAD_REQUEST,
+            "invalid_request_error",
+            &format!("{} 只接收联网搜索请求 (tools 里只有一个 web_search 工具)", p.vm_name()),
+        ));
+    }
+
     let mut vm_config = {
         let models = state.virtual_models.read().await;
         let Some(config) = crate::virtual_model::model::VirtualModelConfig::resolve(&models, model) else {
@@ -255,6 +272,49 @@ pub async fn dispatch(
         }
     };
     let ctx = ctx_with_plugins.as_ref().unwrap_or(ctx);
+
+    let search_ctx: ClientContext;
+    let ctx = match (search_shape, explicit_search.or_else(|| search_registry.active().cloned())) {
+        (Some(shape), Some(plugin)) => {
+            use cc_router_plugin_spec::search_plugin::BackendKind;
+            if !plugin.is_active() {
+                return Ok(crate::proxy::search_fulfill::failure_response(
+                    &shape,
+                    &request_body,
+                    model,
+                    is_streaming,
+                    "联网搜索插件未启用或参数不完整",
+                ));
+            }
+            match plugin.backend() {
+                BackendKind::Api => {
+                    return Ok(crate::proxy::search_fulfill::fulfill_api(
+                        state,
+                        &plugin,
+                        &shape,
+                        &request_body,
+                        model,
+                        is_streaming,
+                        ctx,
+                    )
+                    .await);
+                }
+                BackendKind::Model => match crate::proxy::search_fulfill::model_route(state, &plugin, &mut request_body).await {
+                    Ok(cfg) => {
+                        vm_config = cfg;
+                        vm_name = vm_config.name.clone();
+                        search_ctx = crate::proxy::search_fulfill::with_applied(ctx, &plugin, None);
+                        &search_ctx
+                    }
+                    Err(e) => {
+                        tracing::warn!(plugin = %plugin.plugin_id, error = %e, "联网搜索插件无法转交模型");
+                        return Ok(crate::proxy::search_fulfill::failure_response(&shape, &request_body, model, is_streaming, &e));
+                    }
+                },
+            }
+        }
+        _ => ctx,
+    };
     let is_fallback = vm_name.is_fallback();
     if vm_config.subscription_ids.is_empty() {
         return Ok(overloaded::response(vm_name.clone(), &[]));

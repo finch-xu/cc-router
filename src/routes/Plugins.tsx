@@ -1,7 +1,7 @@
-import { useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Bell, Coins, ExternalLink, FolderOpen, Link2, Palette, Plug, Puzzle, Receipt, SlidersHorizontal } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { ArrowDown, ArrowUp, Bell, Coins, ExternalLink, FolderOpen, Globe, Link2, Palette, Plug, Puzzle, Receipt, SlidersHorizontal } from "lucide-react";
 import Github from "@lobehub/icons/es/Github";
-import { useNavigate } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/EmptyState";
 import { Spinner } from "@/components/Spinner";
@@ -24,10 +24,10 @@ import { pluginLinks, type PluginLinks } from "@/plugins/links";
 import type { InstalledPlugin, StagedPlugin } from "@/types";
 
 type Tab = "community" | "installed";
-type Kind = "all" | "theme" | "receipt" | "provider" | "pricing" | "rules" | "notifier";
+type Kind = "all" | "theme" | "receipt" | "provider" | "pricing" | "rules" | "notifier" | "search";
 /** 类型 chip 分两组: 外观 (主题 / 小票) 与功能 (系统插件)。某类型两边都没有条目就不显示 */
 const LOOK_KINDS = ["theme", "receipt"] as const;
-const FEATURE_KINDS = ["provider", "pricing", "rules", "notifier"] as const;
+const FEATURE_KINDS = ["provider", "pricing", "rules", "notifier", "search"] as const;
 
 /** 清单原文里的名字 / 介绍 (已安装列表用; 内容在安装时已校验过) */
 function manifestText(m: unknown, key: "name" | "description"): LocalizedText | undefined {
@@ -68,6 +68,23 @@ export function PluginsPage() {
   const [error, setError] = useState<string | null>(null);
 
   const installedById = useMemo(() => new Map((installed.data ?? []).map((p) => [p.id, p])), [installed.data]);
+
+  // `/plugins?settings=<id>`: 从别的页面 (如自定义虚拟模型里的插件卡片) 直接打开某个插件的设置
+  const [params, setParams] = useSearchParams();
+  const settingsFor = params.get("settings");
+  useEffect(() => {
+    if (!settingsFor || !installed.data) return;
+    const found = installedById.get(settingsFor);
+    if (found) {
+      setTab("installed");
+      setEditingParams({ id: found.id, promptEnable: !found.enabled && (found.missing_params?.length ?? 0) > 0 });
+    }
+    setParams((current) => {
+      const next = new URLSearchParams(current);
+      next.delete("settings");
+      return next;
+    }, { replace: true });
+  }, [settingsFor, installed.data, installedById, setParams]);
   const communityById = useMemo(() => new Map((community.data ?? []).map((e) => [e.id, e])), [community.data]);
 
   const entries = useMemo(() => {
@@ -299,6 +316,8 @@ export function PluginsPage() {
                         <SlidersHorizontal size={22} />
                       ) : e.type === "notifier" ? (
                         <Bell size={22} />
+                      ) : e.type === "search" ? (
+                        <Globe size={22} />
                       ) : (
                         <Palette size={22} />
                       )}
@@ -420,7 +439,7 @@ export function PluginsPage() {
                         </>
                       );
                     })()}
-                    {(p.plugin_type === "rules" || p.plugin_type === "notifier" || (p.param_decls && p.param_decls.length > 0)) && (
+                    {(p.plugin_type === "rules" || p.plugin_type === "notifier" || p.plugin_type === "search" || (p.param_decls && p.param_decls.length > 0)) && (
                       <button
                         className="btn sm"
                         type="button"
@@ -526,7 +545,7 @@ export function PluginsPage() {
           setTab("installed");
           setKind("all");
           const found = installedById.get(id);
-          if (found?.plugin_type === "notifier" || (found?.param_decls && found.param_decls.length > 0)) {
+          if (found?.plugin_type === "notifier" || found?.plugin_type === "search" || (found?.param_decls && found.param_decls.length > 0)) {
             setEditingParams({ id, promptEnable: true });
           }
         }}

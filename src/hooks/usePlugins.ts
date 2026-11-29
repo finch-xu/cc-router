@@ -42,3 +42,19 @@ export function useCommunityIndex(enabled: boolean) {
     retry: 1,
   });
 }
+
+export const PLUGIN_VIRTUAL_MODELS_KEY = ["plugin-virtual-models"] as const;
+
+/** 联网搜索插件提供的虚拟模型 (自定义虚拟模型页里的「社区插件」卡片); 插件或订阅变化时刷新 */
+export function usePluginVirtualModels() {
+  const qc = useQueryClient();
+  useEffect(() => {
+    const promise = runtime.listen("plugins_changed", () => {
+      qc.invalidateQueries({ queryKey: PLUGIN_VIRTUAL_MODELS_KEY });
+    });
+    return () => {
+      promise.then((un) => un()).catch(() => {});
+    };
+  }, [qc]);
+  return useQuery({ queryKey: PLUGIN_VIRTUAL_MODELS_KEY, queryFn: api.listPluginVirtualModels, staleTime: 5_000 });
+}

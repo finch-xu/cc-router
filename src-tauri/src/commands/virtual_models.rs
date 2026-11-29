@@ -157,6 +157,9 @@ async fn save_custom_model(
 
     let name = VirtualModelName::custom(name)
         .ok_or_else(|| AppError::BadRequest("Invalid or reserved custom model name".into()))?;
+    if create && state.search().is_reserved(name.as_str()) {
+        return Err(AppError::BadRequest(format!("{} 已被联网搜索插件占用", name.as_str())));
+    }
     if input.targets.is_empty() {
         return Err(AppError::BadRequest("Add at least one target".into()));
     }

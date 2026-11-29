@@ -149,6 +149,58 @@ export function CapabilitySummary({ capabilities, diff }: { capabilities: Plugin
       </div>
     );
   }
+  if (capabilities.kind === "search") {
+    const addedHosts = diff?.added_hosts ?? [];
+    const addedActions = diff?.added_actions ?? [];
+    const hasDiff = addedHosts.length > 0 || addedActions.length > 0;
+    const actionLabel = (a: string) =>
+      a === "key_providers" ? t("plugins.caps.searchWiderKey") : a.startsWith("backend:") ? t(`plugins.caps.searchBackend.${a.slice(8)}`) : a;
+    return (
+      <div className="pg-caps">
+        <div className="pg-caps-title">{t("plugins.caps.search")}</div>
+        <dl className="pg-facts pg-caps-dl">
+          <dt>{t("plugins.caps.searchBackends")}</dt>
+          <dd className="pg-caps-tags">
+            {capabilities.backends.map((b) => (
+              <span key={b} className="pg-tag">{t(`plugins.caps.searchBackend.${b}`)}</span>
+            ))}
+          </dd>
+          <dt>{t("plugins.caps.searchKey")}</dt>
+          <dd className="pg-caps-tags">
+            {capabilities.key_providers.length === 0 ? (
+              <span className="pg-tag">{t("plugins.caps.searchAnySubscription")}</span>
+            ) : (
+              capabilities.key_providers.map((p) => <code key={p}>{p}</code>)
+            )}
+          </dd>
+          {capabilities.hosts.length > 0 && (
+            <>
+              <dt>{t("plugins.caps.searchHosts")}</dt>
+              <dd className="pg-caps-tags">
+                {capabilities.hosts.map((h) => (
+                  <code key={h}>{h}</code>
+                ))}
+              </dd>
+            </>
+          )}
+        </dl>
+        <div className="pg-param-hint">{t("plugins.caps.searchKeyNote")}</div>
+        {hasDiff && (
+          <div className="pg-alert warn">
+            {t("plugins.caps.diffTitle")}
+            <ul className="pg-issues">
+              {addedHosts.map((h) => (
+                <li key={`+h:${h}`}>{t("plugins.caps.added", { host: h })}</li>
+              ))}
+              {addedActions.map((a) => (
+                <li key={`+a:${a}`}>{t("plugins.caps.addedAction", { action: actionLabel(a) })}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+    );
+  }
   const changed = diff && (diff.added_hosts.length > 0 || diff.removed_hosts.length > 0 || diff.auth_type_changed);
   return (
     <div className="pg-caps">

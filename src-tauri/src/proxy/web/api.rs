@@ -211,6 +211,8 @@ web_commands! {
     set_plugin_params(id: String, params: serde_json::Map<String, Value>) => commands::plugins::set_plugin_params(st, args.id, args.params).await,
     test_notifier_plugin(id: String) => Err::<(), AppError>(AppError::BadRequest(DESKTOP_ONLY.into())),
     list_notifier_deliveries(id: String) => commands::plugins::list_notifier_deliveries(st, args.id).await,
+    list_plugin_virtual_models() => commands::plugins::list_plugin_virtual_models(st).await,
+    test_search_plugin(id: String) => Err::<(), AppError>(AppError::BadRequest(DESKTOP_ONLY.into())),
     test_desktop_notification() => Err::<(), AppError>(AppError::BadRequest(DESKTOP_ONLY.into())),
     reorder_plugins(plugin_type: String, ordered_ids: Vec<String>) => Err::<(), AppError>(AppError::BadRequest(DESKTOP_ONLY.into())),
     dry_run_rules_plugin(id: String, params: Option<serde_json::Map<String, Value>>, limit: Option<u32>) => commands::plugins::dry_run_rules_plugin(st, args.id, args.params, args.limit).await,
@@ -338,6 +340,7 @@ mod tests {
             "fetch_community_index",
             "enable_plugin",
             "test_notifier_plugin",
+            "test_search_plugin",
             "test_desktop_notification",
             "reorder_plugins",
         ] {

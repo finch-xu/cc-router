@@ -30,6 +30,8 @@ pub struct AppState {
     pub rules: Arc<std::sync::RwLock<Arc<crate::plugins::rules::RulesRegistry>>>,
     /// 通知插件注册表 (已启用的通知插件 + 已解析参数)。读用 [`AppState::notifiers`], 随 `rebuild_runtime` 重建。
     pub notifiers: Arc<std::sync::RwLock<Arc<crate::plugins::notifier::NotifierRegistry>>>,
+    /// 联网搜索插件注册表 (已安装的全部搜索插件 + 已解析参数)。读用 [`AppState::search`], 随 `rebuild_runtime` 重建。
+    pub search: Arc<std::sync::RwLock<Arc<crate::plugins::search::SearchRegistry>>>,
     /// 通知投递中心 (通知插件 + 内置桌面通知共用去重、限流与内存发送记录)。
     pub notify: Arc<crate::notify::NotifyHub>,
     pub subscriptions: Arc<RwLock<HashMap<Uuid, Arc<RwLock<SubscriptionRuntime>>>>>,
@@ -102,6 +104,15 @@ impl AppState {
 
     pub fn set_notifiers(&self, registry: crate::plugins::notifier::NotifierRegistry) {
         *self.notifiers.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(registry);
+    }
+
+    /// 当前联网搜索插件注册表的快照。
+    pub fn search(&self) -> Arc<crate::plugins::search::SearchRegistry> {
+        self.search.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn set_search(&self, registry: crate::plugins::search::SearchRegistry) {
+        *self.search.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(registry);
     }
 
     /// 整体替换厂商注册表 (装 / 卸 / 启停厂商插件后)。

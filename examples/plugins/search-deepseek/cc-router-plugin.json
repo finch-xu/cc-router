@@ -1,0 +1,22 @@
+{
+  "manifest": 1,
+  "id": "search-deepseek",
+  "type": "search",
+  "version": "1.0.0",
+  "name": {
+    "zh": "DeepSeek 联网搜索",
+    "zh-Hant": "DeepSeek 聯網搜尋",
+    "en": "DeepSeek web search",
+    "ja": "DeepSeek Web 検索"
+  },
+  "description": {
+    "zh": "让不支持联网搜索的模型也能搜索：接管 Claude Code 的联网搜索请求，用你的 DeepSeek 订阅完成。默认调用 DeepSeek 搜索 API（每 1000 次约 0.75 美元，不消耗模型 token），也可以切换成由 DeepSeek 模型在服务端搜索。",
+    "zh-Hant": "讓不支援聯網搜尋的模型也能搜尋：接管 Claude Code 的聯網搜尋請求，用你的 DeepSeek 訂閱完成。預設呼叫 DeepSeek 搜尋 API（每 1000 次約 0.75 美元，不消耗模型 token），也可以切換成由 DeepSeek 模型在伺服器端搜尋。",
+    "en": "Lets models without web search search the web: takes over Claude Code's web search requests and serves them with your DeepSeek subscription. Uses the DeepSeek Search API by default (about $0.75 per 1,000 searches, no model tokens), or switch to letting a DeepSeek model search server-side.",
+    "ja": "Web 検索に対応していないモデルでも検索できるようにします。Claude Code の Web 検索リクエストを引き受け、DeepSeek サブスクリプションで処理します。既定では DeepSeek 検索 API（1,000 回あたり約 0.75 ドル、モデルのトークンは消費しません）を使い、DeepSeek モデルによるサーバー側検索にも切り替えられます。"
+  },
+  "author": "cc-router",
+  "license": "MIT",
+  "entry": "search.json",
+  "assets": []
+}

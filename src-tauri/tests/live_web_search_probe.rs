@@ -126,3 +126,39 @@ async fn web_search_streaming_thinking_on() {
 async fn web_search_newer_tool_version() {
     probe(false, false, "web_search_20260209").await;
 }
+
+/// `examples/plugins/search-deepseek` 的搜索 API 做法对真实接口: 请求体按插件组装, 结果按插件映射。
+/// 需要 LIVE_WEB_SEARCH_KEY (DeepSeek Key)。
+#[tokio::test]
+#[ignore]
+async fn deepseek_search_plugin_maps_real_api() {
+    use cc_router_plugin_spec::search_plugin::{build_request_body, parse, parse_results};
+    let (plugin, _) = parse(include_str!("../../examples/plugins/search-deepseek/search.json")).unwrap();
+    let api = plugin.api.unwrap();
+    let mut params = serde_json::Map::new();
+    params.insert("count".into(), json!(5));
+    let body = build_request_body(&api, &params, "Rust 1.90 release date", None, &[]).unwrap();
+    let url = api.url_for("deepseek", "anthropic_endpoint").unwrap();
+    let resp = reqwest::Client::new()
+        .post(url)
+        .bearer_auth(var("LIVE_WEB_SEARCH_KEY", None))
+        .json(&body)
+        .send()
+        .await
+        .expect("请求失败");
+    let status = resp.status().as_u16();
+    let raw: Value = resp.json().await.unwrap_or(Value::Null);
+    assert_eq!(status, 200, "{raw}");
+    let hits = parse_results(&api.response, &raw, &[], &[], 5);
+    for h in &hits {
+        println!("{} | {} | {:?} | {}", h.title, h.url, h.page_age, h.content.chars().take(60).collect::<String>());
+    }
+    assert!(!hits.is_empty(), "应有结果: {raw}");
+    assert!(hits.iter().all(|h| h.url.starts_with("http")));
+    assert!(hits.iter().any(|h| !h.content.is_empty()), "summary / snippet 应映射到正文");
+
+    // blocked_domains 由 cc-router 事后过滤
+    let blocked = hits[0].url.split('/').nth(2).unwrap().to_string();
+    let filtered = parse_results(&api.response, &raw, &[], &[blocked.clone()], 5);
+    assert!(filtered.iter().all(|h| !h.url.contains(&blocked)));
+}

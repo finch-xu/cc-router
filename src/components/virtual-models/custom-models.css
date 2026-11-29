@@ -77,6 +77,32 @@
 .cvm-foot { display: flex; align-items: center; gap: 12px; margin-top: 10px; padding-top: 10px; box-shadow: inset 0 1px 0 var(--line); color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; }
 .cvm-foot .acts { margin-left: auto; display: flex; align-items: center; gap: 4px; }
 
+/* 来源筛选 (有插件虚拟模型时才出现) */
+.cvm-chips { display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--r-md); background: var(--surface-2); }
+.cvm-chip { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border-radius: calc(var(--r-md) - 3px); border: 0; background: none; color: var(--ink-3); font-size: 12.5px; font-weight: 500; cursor: pointer; white-space: nowrap; }
+.cvm-chip b { font-weight: 600; color: var(--ink-4); font-variant-numeric: tabular-nums; }
+.cvm-chip:hover { color: var(--ink); }
+.cvm-chip.on { background: var(--surface); color: var(--ink); box-shadow: 0 0 0 1px var(--line); }
+
+/* 插件提供的虚拟模型 */
+.cvm-card.from-plugin { --cvm-plugin: #7c5cff; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cvm-plugin) 28%, transparent); }
+.cvm-card.from-plugin.off { opacity: 0.65; }
+.cvm-card.from-plugin.off:hover { opacity: 0.9; }
+.cvm-plugin-tag { display: inline-flex; align-items: center; gap: 4px; height: 19px; padding: 0 7px; border-radius: 5px; font-size: 11px; font-weight: 560; white-space: nowrap; color: color-mix(in srgb, #7c5cff 80%, var(--ink)); background: color-mix(in srgb, #7c5cff 13%, var(--surface)); }
+.cvm-avail.idle { color: var(--ink-4); }
+.cvm-source { display: flex; align-items: center; gap: 6px; margin: 6px 0 12px; font-size: 12px; color: var(--ink-3); min-width: 0; }
+.cvm-source span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cvm-kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 14px; margin: 0; padding: 11px 12px; border-radius: var(--r-md); background: color-mix(in srgb, #7c5cff 5%, var(--surface-2)); font-size: 12.5px; }
+.cvm-kv dt { color: var(--ink-3); }
+.cvm-kv dd { margin: 0; display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--ink); }
+.cvm-kv dd span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cvm-kv dd.mono { font-family: var(--font-mono); font-size: 12px; }
+.cvm-mode-pills { display: inline-flex; gap: 2px; padding: 2px; border-radius: 7px; background: var(--surface); box-shadow: 0 0 0 1px var(--line); }
+.cvm-mode-pills span { height: 20px; padding: 0 8px; border-radius: 5px; display: inline-flex; align-items: center; font-size: 11.5px; color: var(--ink-4); }
+.cvm-mode-pills span.on { background: var(--accent-bg); color: var(--accent-ink); font-weight: 560; }
+.cvm-warn { margin: 8px 0 0; padding: 7px 10px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--warn) 12%, transparent); color: var(--warn); font-size: 12px; }
+.cvm-only { display: flex; align-items: center; gap: 6px; margin: 8px 0 0; font-size: 11.5px; color: var(--ink-4); }
+
 .cvm-new { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 180px; padding: 16px; border-radius: var(--r-lg); border: 1.5px dashed var(--line-2); background: transparent; color: var(--ink-3); cursor: pointer; text-align: center; transition: border-color 0.15s, color 0.15s, background-color 0.15s; }
 .cvm-new:hover:not(:disabled) { border-color: var(--accent); color: var(--accent-ink); background: color-mix(in srgb, var(--accent) 4%, transparent); }
 .cvm-new:disabled { opacity: 0.5; cursor: default; }

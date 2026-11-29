@@ -84,6 +84,7 @@ pub enum Capabilities {
     Pricing(PricingCapabilities),
     Rules(crate::rules_plugin::RulesCapabilities),
     Notifier(crate::notifier_plugin::NotifierCapabilities),
+    Search(crate::search_plugin::SearchCapabilities),
 }
 
 /// 与本机已装版本相比的能力变化 (更新确认框用)。
@@ -128,6 +129,26 @@ impl CapabilityDiff {
                 added_fields: n.fields.iter().filter(|f| !o.fields.contains(f)).cloned().collect(),
                 ..Self::default()
             },
+            (Capabilities::Search(o), Capabilities::Search(n)) => {
+                let mut added: Vec<String> = n
+                    .backends
+                    .iter()
+                    .filter(|b| !o.backends.contains(b))
+                    .map(|b| format!("backend:{}", b.as_str()))
+                    .collect();
+                // Key 可选的厂商范围变大 (空 = 任意订阅)
+                let widened = (!o.key_providers.is_empty() && n.key_providers.is_empty())
+                    || n.key_providers.iter().any(|p| !o.key_providers.contains(p) && !o.key_providers.is_empty());
+                if widened {
+                    added.push("key_providers".into());
+                }
+                Self {
+                    added_hosts: n.hosts.iter().filter(|h| !o.hosts.contains(h)).cloned().collect(),
+                    removed_hosts: o.hosts.iter().filter(|h| !n.hosts.contains(h)).cloned().collect(),
+                    added_actions: added,
+                    ..Self::default()
+                }
+            }
             // 计价插件不连网也不改请求, 没有「能力扩大」可言; 类型变了的情况不会出现 (同 id 同类型才比)
             _ => Self::default(),
         }
@@ -187,6 +208,25 @@ mod tests {
         let same = CapabilityDiff::between(&caps("api_key", &["a.com"]), &caps("api_key", &["a.com"]));
         assert!(!same.expands());
         assert!(CapabilityDiff::between(&caps("api_key", &["a.com"]), &caps("gemini_api_key", &["a.com"])).expands());
+    }
+
+    #[test]
+    fn search_diff_flags_new_hosts_backends_and_wider_key_source() {
+        use crate::search_plugin::{BackendKind, SearchCapabilities};
+        let c = |hosts: &[&str], backends: Vec<BackendKind>, providers: &[&str]| {
+            Capabilities::Search(SearchCapabilities {
+                hosts: hosts.iter().map(|h| h.to_string()).collect(),
+                backends,
+                key_providers: providers.iter().map(|p| p.to_string()).collect(),
+                params: vec![],
+            })
+        };
+        let base = c(&["a.com"], vec![BackendKind::Api], &["deepseek"]);
+        assert!(!CapabilityDiff::between(&base, &base).expands());
+        assert!(CapabilityDiff::between(&base, &c(&["a.com", "b.com"], vec![BackendKind::Api], &["deepseek"])).expands());
+        assert!(CapabilityDiff::between(&base, &c(&["a.com"], vec![BackendKind::Api, BackendKind::Model], &["deepseek"])).expands());
+        assert!(CapabilityDiff::between(&base, &c(&["a.com"], vec![BackendKind::Api], &[])).expands());
+        assert!(!CapabilityDiff::between(&base, &c(&[], vec![BackendKind::Api], &["deepseek"])).expands());
     }
 
     #[test]

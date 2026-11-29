@@ -137,7 +137,7 @@ export function InstallDialog({
   function startUsing(rec: InstalledPlugin) {
     if (rec.plugin_type === "provider") navigate(`/subscriptions/new?provider=${encodeURIComponent(`plugin:${rec.id}`)}`);
     else if (rec.plugin_type === "pricing") navigate("/statistics");
-    else if (rec.plugin_type === "rules" || rec.plugin_type === "notifier") onConfigureRules?.(rec.id);
+    else if (rec.plugin_type === "rules" || rec.plugin_type === "notifier" || rec.plugin_type === "search") onConfigureRules?.(rec.id);
     else if (rec.plugin_type === "receipt") navigate(`/receipts?theme=plugin:${rec.id}`);
     else setThemeId(`plugin:${rec.id}`);
     close();
@@ -234,6 +234,12 @@ export function InstallDialog({
                 {t("plugins.install.notifierDisabledHint")}
               </>
             )}
+            {installed.plugin_type === "search" && (
+              <>
+                {" "}
+                {t("plugins.install.searchDisabledHint")}
+              </>
+            )}
           </div>
         ) : (
           <>
@@ -253,7 +259,9 @@ export function InstallDialog({
                       ? t("plugins.install.unreviewedRules")
                       : checked.ok.manifest.type === "notifier"
                         ? t("plugins.install.unreviewedNotifier")
-                        : t("plugins.install.unreviewedProvider")}
+                        : checked.ok.manifest.type === "search"
+                          ? t("plugins.install.unreviewedSearch")
+                          : t("plugins.install.unreviewedProvider")}
               </div>
             )}
             {staged?.installed && ok && (
@@ -285,7 +293,7 @@ export function InstallDialog({
                     ? t("plugins.btn.addSubscription")
                     : installed.plugin_type === "pricing"
                       ? t("plugins.btn.viewCosts")
-                      : installed.plugin_type === "rules" || installed.plugin_type === "notifier"
+                      : installed.plugin_type === "rules" || installed.plugin_type === "notifier" || installed.plugin_type === "search"
                         ? t("plugins.btn.configure")
                         : t("plugins.btn.useNow")}
                 </button>

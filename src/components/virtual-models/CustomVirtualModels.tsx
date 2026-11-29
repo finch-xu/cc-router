@@ -23,11 +23,16 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import { useNavigate } from "react-router";
 import {
   ArrowLeft,
   ArrowRight,
   Check,
   Copy,
+  ExternalLink,
+  Globe,
+  Plug,
+  Power,
   GripVertical,
   Info,
   Laptop,
@@ -50,6 +55,9 @@ import { api } from "@/api/tauri";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useRouteFlashState } from "@/hooks/useRouteFlash";
 import { useBreakdown } from "@/hooks/useStatistics";
+import { usePluginVirtualModels } from "@/hooks/usePlugins";
+import { errorText } from "@/lib/errorText";
+import { localized } from "@/plugins/manifest";
 import { SUBSCRIPTIONS_KEY, SUBSCRIPTION_DETAIL_KEY } from "@/hooks/useSubscriptions";
 import { CUSTOM_VIRTUAL_MODELS_KEY, useCustomVirtualModels } from "@/hooks/useVirtualModels";
 import { useT, type TFunction } from "@/i18n";
@@ -58,6 +66,7 @@ import { runtime } from "@/runtime";
 import type {
   BreakdownDto,
   CustomVirtualModelDto,
+  PluginVirtualModelDto,
   CustomVirtualModelInput,
   CustomVirtualModelName,
   CustomVirtualModelTarget,
@@ -94,7 +103,9 @@ export function CustomVirtualModels({ subscriptions }: { subscriptions: Subscrip
   const [editor, setEditor] = useState<"new" | CustomVirtualModelDto | null>(null);
   const [remove, setRemove] = useState<CustomVirtualModelDto | null>(null);
   const [search, setSearch] = useState("");
+  const [origin, setOrigin] = useState<"all" | "mine" | "plugin">("all");
   const [copyFeedback, setCopyFeedback] = useState("");
+  const pluginModels = usePluginVirtualModels();
   const eligible = subscriptions.filter((sub) => sub.endpoint_protocol !== "systemone");
   const byId = useMemo(() => new Map(subscriptions.map((sub) => [sub.id, sub])), [subscriptions]);
   const stats = useMemo(() => new Map((today.data ?? []).map((row) => [row.key, row])), [today.data]);
@@ -123,10 +134,15 @@ export function CustomVirtualModels({ subscriptions }: { subscriptions: Subscrip
   );
 
   const needle = search.trim().toLowerCase();
-  const models = (query.data ?? []).filter((model) => !needle || model.name.includes(needle) ||
+  const models = origin === "plugin" ? [] : (query.data ?? []).filter((model) => !needle || model.name.includes(needle) ||
     model.targets.some((target) => target.upstream_model_id.toLowerCase().includes(needle) ||
       (byId.get(target.subscription_id)?.display_name ?? "").toLowerCase().includes(needle)));
+  const allPluginModels = pluginModels.data ?? [];
+  const plugins = origin === "mine" ? [] : allPluginModels.filter((p) => !needle || p.name.includes(needle) ||
+    (p.model ?? "").toLowerCase().includes(needle) ||
+    (byId.get(p.key_subscription_id ?? "")?.display_name ?? "").toLowerCase().includes(needle));
   const canCreate = eligible.length > 0 && !query.isPending && !query.isError;
+  const noMatch = query.data && models.length === 0 && plugins.length === 0 && (needle || origin !== "all");
 
   return (
     <section className="cvm-page">
@@ -136,6 +152,19 @@ export function CustomVirtualModels({ subscriptions }: { subscriptions: Subscrip
           <input value={search} placeholder={t("customModels.search")} aria-label={t("customModels.search")}
             onChange={(event) => setSearch(event.target.value)} />
         </label>
+        {allPluginModels.length > 0 && (
+          <div className="cvm-chips" role="tablist" aria-label={t("customModels.filter")}>
+            {(["all", "mine", "plugin"] as const).map((key) => (
+              <button key={key} type="button" role="tab" aria-selected={origin === key}
+                className={`cvm-chip${origin === key ? " on" : ""}`} onClick={() => setOrigin(key)}>
+                {key === "plugin" && <Plug size={12} aria-hidden />}
+                {t(`customModels.origin.${key}`)}
+                <b>{key === "all" ? (query.data?.length ?? 0) + allPluginModels.length
+                  : key === "mine" ? query.data?.length ?? 0 : allPluginModels.length}</b>
+              </button>
+            ))}
+          </div>
+        )}
         <button type="button" className="btn primary" onClick={() => setEditor("new")} disabled={!canCreate}>
           <Plus size={15} aria-hidden />{t("customModels.new")}
         </button>
@@ -149,7 +178,7 @@ export function CustomVirtualModels({ subscriptions }: { subscriptions: Subscrip
       {eligible.length === 0 && <p className="field-hint">{t("customModels.noSubscriptions")}</p>}
       {query.isPending && <p className="field-hint">{t("common.loading")}</p>}
       {query.isError && <p role="alert">{t("customModels.loadError")}</p>}
-      {query.data && models.length === 0 && needle && <p className="field-hint">{t("customModels.noMatch")}</p>}
+      {noMatch && <p className="field-hint">{t("customModels.noMatch")}</p>}
 
       {query.data && (
         <div className="cvm-grid">
@@ -158,7 +187,11 @@ export function CustomVirtualModels({ subscriptions }: { subscriptions: Subscrip
               onCopy={() => void copy(model.name)} onEdit={() => setEditor(model)}
               onDelete={() => { deletion.reset(); setRemove(model); }} />
           ))}
-          {!needle && (
+          {plugins.map((plugin) => (
+            <PluginModelCard key={plugin.name} plugin={plugin} byId={byId} stats={stats.get(plugin.name)}
+              onCopy={() => void copy(plugin.name)} />
+          ))}
+          {!needle && origin !== "plugin" && (
             <button type="button" className="cvm-new" onClick={() => setEditor("new")} disabled={!canCreate}>
               <span className="plus"><Plus size={18} aria-hidden /></span>
               <span className="t">{t("customModels.new")}</span>
@@ -243,6 +276,109 @@ function ModelCard({ model, byId, stats, onCopy, onEdit, onDelete }: {
           <button type="button" className="cvm-icon danger" onClick={onDelete} title={t("common.delete")} aria-label={t("common.delete")}>
             <Trash2 size={14} aria-hidden />
           </button>
+        </span>
+      </div>
+    </article>
+  );
+}
+
+/** 联网搜索插件提供的虚拟模型: 不能编辑 / 删除, 只能去插件设置或启停插件。 */
+function PluginModelCard({ plugin, byId, stats, onCopy }: {
+  plugin: PluginVirtualModelDto;
+  byId: Map<string, SubscriptionDto>;
+  stats?: BreakdownDto;
+  onCopy: () => void;
+}) {
+  const { t, locale } = useT();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const toggle = useMutation({
+    mutationFn: () => (plugin.enabled ? api.disablePlugin(plugin.plugin_id) : api.enablePlugin(plugin.plugin_id)),
+    onSettled: () => { void queryClient.invalidateQueries({ queryKey: ["plugin-virtual-models"] }); },
+  });
+  const sub = plugin.key_subscription_id ? byId.get(plugin.key_subscription_id) : undefined;
+  const needsSetup = plugin.missing_params.length > 0;
+  const status = !plugin.enabled ? "off" : needsSetup || plugin.problem ? "warn" : plugin.active ? "ok" : "idle";
+  const canEnable = runtime.kind === "desktop";
+  const openSettings = () => navigate(`/plugins?settings=${encodeURIComponent(plugin.plugin_id)}`);
+  return (
+    <article className={`card cvm-card from-plugin${plugin.enabled ? "" : " off"}`}>
+      <div className="cvm-head">
+        <span className="cvm-name">{plugin.name}</span>
+        <span className="cvm-plugin-tag"><Plug size={11} aria-hidden />{t("customModels.plugin.tag")}</span>
+        <button type="button" className="cvm-icon" onClick={onCopy} title={t("common.copy")} aria-label={t("common.copy")}>
+          <Copy size={14} aria-hidden />
+        </button>
+        <span className={`cvm-avail ${status === "ok" ? "ok" : status === "warn" ? "warn" : "idle"}`}>
+          <span className="cvm-dot" />
+          {t(`customModels.plugin.status.${status}`)}
+        </span>
+      </div>
+      <div className="cvm-source">
+        <Globe size={13} aria-hidden />
+        <span>{t("customModels.plugin.source", {
+          name: localized(plugin.plugin_name, locale) || plugin.plugin_id,
+          version: plugin.version,
+          author: plugin.author ?? "—",
+        })}</span>
+      </div>
+      <dl className="cvm-kv">
+        <dt>{t("customModels.plugin.backend")}</dt>
+        <dd>
+          <span className="cvm-mode-pills">
+            <span className={plugin.backend === "api" ? "on" : ""}>{t("customModels.plugin.backendApi")}</span>
+            <span className={plugin.backend === "model" ? "on" : ""}>{t("customModels.plugin.backendModel")}</span>
+          </span>
+        </dd>
+        <dt>{t("customModels.plugin.key")}</dt>
+        <dd>
+          {sub && <ProviderLogo iconId={sub.provider_icon} size={18} iconSize={12} />}
+          <span>{sub?.display_name ?? (plugin.key_subscription_id ? t("customModels.missingSubscription") : t("customModels.plugin.notChosen"))}</span>
+        </dd>
+        {plugin.backend === "api" && plugin.count != null && (
+          <>
+            <dt>{t("customModels.plugin.count")}</dt>
+            <dd>{t("customModels.plugin.countValue", { n: plugin.count })}</dd>
+          </>
+        )}
+        {plugin.backend === "model" && (
+          <>
+            <dt>{t("customModels.upstream")}</dt>
+            <dd className="mono">{plugin.model ?? "—"}</dd>
+            {plugin.thinking != null && (
+              <>
+                <dt>{t("customModels.plugin.thinking")}</dt>
+                <dd>{t(plugin.thinking ? "customModels.plugin.thinkingOn" : "customModels.plugin.thinkingOff")}</dd>
+              </>
+            )}
+          </>
+        )}
+      </dl>
+      {(needsSetup || plugin.problem || plugin.name_conflict) && (
+        <p className="cvm-warn">
+          {needsSetup ? t("customModels.plugin.needsSetup") : plugin.problem ?? t("customModels.plugin.nameConflict")}
+        </p>
+      )}
+      <p className="cvm-only"><Globe size={13} aria-hidden />{t(plugin.enabled && !plugin.active && !needsSetup && !plugin.problem
+        ? "customModels.plugin.shadowed" : "customModels.plugin.only")}</p>
+      {toggle.isError && <p role="alert" className="cvm-warn">{errorText(toggle.error)}</p>}
+      <div className="cvm-foot">
+        {stats && stats.request_count > 0
+          ? <span>{t("customModels.plugin.today", { n: stats.request_count.toLocaleString() })}</span>
+          : <span>{t(plugin.enabled ? "customModels.noTraffic" : "customModels.plugin.notEnabled")}</span>}
+        <span className="acts">
+          <button type="button" className="btn sm" onClick={openSettings}><ExternalLink size={13} aria-hidden />{t("customModels.plugin.settings")}</button>
+          {plugin.enabled ? (
+            <button type="button" className="cvm-icon" title={t("plugins.btn.disable")} aria-label={t("plugins.btn.disable")}
+              disabled={toggle.isPending} onClick={() => toggle.mutate()}>
+              <Power size={14} aria-hidden />
+            </button>
+          ) : canEnable && (
+            <button type="button" className="btn sm primary" disabled={toggle.isPending}
+              onClick={() => (needsSetup ? openSettings() : toggle.mutate())}>
+              <Power size={13} aria-hidden />{t("plugins.btn.enable")}
+            </button>
+          )}
         </span>
       </div>
     </article>
