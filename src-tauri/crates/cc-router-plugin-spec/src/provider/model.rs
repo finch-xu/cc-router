@@ -508,11 +508,29 @@ pub struct Provider {
     /// 因此 tool_use 推理质量不受影响 (DeepSeek 官方说 tool_use 场景 thinking 上下文必需)。
     #[serde(default)]
     pub inject_missing_thinking_placeholder: bool,
+
+    /// 上游自己会执行的 Anthropic 服务端工具 (封闭表, 未知值解析失败)。只是能力声明:
+    /// 改道预设 / 联网搜索插件据此判断「这家能不能直接收 `web_search_*` 请求」。
+    /// 只允许 `auth.type: api_key` (翻译类上游会丢弃服务端工具, 见 transform::is_builtin_tool)。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub server_tools: Vec<ServerTool>,
+}
+
+/// 上游原生执行的服务端工具。只增不删。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ServerTool {
+    /// `web_search_*` (Claude Code 的 WebSearch 子请求)
+    WebSearch,
 }
 
 impl Provider {
     pub fn endpoint(&self, id: &str) -> Option<&ProviderEndpoint> {
         self.endpoints.iter().find(|e| e.id == id)
+    }
+
+    pub fn supports_server_tool(&self, tool: ServerTool) -> bool {
+        self.server_tools.contains(&tool)
     }
 
     pub fn url_param(&self, id: &str) -> Option<&UrlParam> {

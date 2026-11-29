@@ -1,0 +1,22 @@
+{
+  "manifest": 1,
+  "id": "search-kimi",
+  "type": "search",
+  "version": "1.0.0",
+  "name": {
+    "zh": "Kimi 联网搜索",
+    "zh-Hant": "Kimi 聯網搜尋",
+    "en": "Kimi web search",
+    "ja": "Kimi Web 検索"
+  },
+  "description": {
+    "zh": "让不支持联网搜索的模型也能搜索：接管 Claude Code 的联网搜索请求，用你的 Kimi（月之暗面开放平台）订阅调用 Kimi 搜索 API 完成，不消耗模型 token。Kimi Coding 套餐的订阅不能用于搜索 API。",
+    "zh-Hant": "讓不支援聯網搜尋的模型也能搜尋：接管 Claude Code 的聯網搜尋請求，用你的 Kimi（月之暗面開放平台）訂閱呼叫 Kimi 搜尋 API 完成，不消耗模型 token。Kimi Coding 方案的訂閱不能用於搜尋 API。",
+    "en": "Lets models without web search search the web: takes over Claude Code's web search requests and serves them through the Kimi Search API with your Kimi (Moonshot platform) subscription, without model tokens. Kimi Coding plan subscriptions cannot call the Search API.",
+    "ja": "Web 検索に対応していないモデルでも検索できるようにします。Claude Code の Web 検索リクエストを引き受け、Kimi（Moonshot プラットフォーム）サブスクリプションで Kimi 検索 API を呼び出して処理します。モデルのトークンは消費しません。Kimi Coding プランのサブスクリプションは検索 API に使えません。"
+  },
+  "author": "cc-router",
+  "license": "MIT",
+  "entry": "search.json",
+  "assets": []
+}

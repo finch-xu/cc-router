@@ -275,6 +275,8 @@ export const api = {
   /** 通知插件测试推送 (仅桌面端; 网页端拒绝) */
   testNotifierPlugin: (id: string) => invoke<import("@/types").NotifierDeliveryRecord>("test_notifier_plugin", { id }),
   /** 查询通知插件最近发送记录 (内存最近 20 条, 不含请求体) */
+  testSearchPlugin: (id: string) => invoke<import("@/types").SearchTestResult>("test_search_plugin", { id }),
+  listPluginVirtualModels: () => invoke<import("@/types").PluginVirtualModelDto[]>("list_plugin_virtual_models"),
   listNotifierDeliveries: (id: string) => invoke<import("@/types").NotifierDeliveryRecord[]>("list_notifier_deliveries", { id }),
   /** 发送系统桌面测试通知 (仅桌面端; 网页端拒绝) */
   testDesktopNotification: () => invoke<void>("test_desktop_notification"),

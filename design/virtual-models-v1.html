@@ -1,0 +1,676 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="light" data-accent="coral">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>虚拟模型 v1 设计稿</title>
+<style>
+:root {
+  --sidebar:#f3f2f0; --bg:#fbfbfa; --card:#ffffff; --well:#f3f2ef; --well-2:#e9e7e3;
+  --hair: rgb(41 37 36 / 8%);
+  --ink:#1c1917; --ink-2:#44403c; --ink-3:#78716c; --ink-4:#a8a29e;
+  --accent:#d4553a; --accent-2:#b9442b; --accent-soft:#fcede7; --accent-ring: rgb(212 85 58 / 20%);
+  --ok:#16a34a; --ok-soft:#e7f6ec; --warn:#c97a00; --warn-soft:#fdf2d9; --err:#d93a2f; --err-soft:#fdeceb; --idle:#a8a29e;
+  --sh-pill: 0 0 0 1px rgb(41 37 36 / 6%), 0 1px 2px rgb(41 37 36 / 6%);
+  --sh-card: 0 0 0 1px rgb(41 37 36 / 5%), 0 1px 2px rgb(41 37 36 / 4%), 0 6px 18px -8px rgb(41 37 36 / 12%);
+  --sh-hero: 0 0 0 1px rgb(41 37 36 / 5%), 0 2px 4px rgb(41 37 36 / 4%), 0 18px 44px -16px rgb(41 37 36 / 20%);
+  --r-lg:16px;
+  --font: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --ease: cubic-bezier(.2,.7,.2,1);
+  /* token 四段: 同一色相由浅到深 = 越「贵」越深; 输出用墨色区分方向 */
+  --tk-cr: color-mix(in srgb, var(--accent) 16%, var(--card));
+  --tk-cw: color-mix(in srgb, var(--accent) 42%, var(--card));
+  --tk-in: var(--accent);
+  --tk-out: var(--ink-2);
+}
+:root[data-accent="blue"] { --accent:#2459e0; --accent-2:#1b47b8; --accent-soft:#ebf0fd; --accent-ring: rgb(36 89 224 / 20%); }
+:root[data-mode="dark"] {
+  --sidebar:#131211; --bg:#1a1918; --card:#242220; --well:#1e1d1b; --well-2:#2e2b29;
+  --hair: rgb(255 255 255 / 7%);
+  --ink:#f5f4f2; --ink-2:#d6d3d1; --ink-3:#a29c97; --ink-4:#6d6864;
+  --accent:#ea7353; --accent-2:#f29a80; --accent-soft: rgb(234 115 83 / 14%); --accent-ring: rgb(234 115 83 / 28%);
+  --ok:#34c46e; --ok-soft: rgb(52 196 110 / 13%); --warn:#e8a530; --warn-soft: rgb(232 165 48 / 14%); --err:#f0645a; --err-soft: rgb(240 100 90 / 14%);
+  --sh-pill: 0 0 0 1px rgb(255 255 255 / 7%), 0 1px 2px rgb(0 0 0 / 40%);
+  --sh-card: 0 0 0 1px rgb(255 255 255 / 6%), 0 8px 22px -10px rgb(0 0 0 / 60%);
+  --sh-hero: 0 0 0 1px rgb(255 255 255 / 7%), 0 22px 50px -18px rgb(0 0 0 / 75%);
+}
+:root[data-mode="dark"][data-accent="blue"] { --accent:#5b8cff; --accent-2:#8fb0ff; --accent-soft: rgb(91 140 255 / 14%); --accent-ring: rgb(91 140 255 / 28%); }
+
+* { box-sizing: border-box; }
+html { background: #e7e5e2; }
+:root[data-mode="dark"] { background: #0c0b0b; }
+body { margin: 0; font: 13.5px/1.55 var(--font); color: var(--ink); -webkit-font-smoothing: antialiased; background: inherit; }
+button { font: inherit; color: inherit; cursor: pointer; border: 0; background: none; }
+.mono { font-family: var(--mono); font-size: .93em; letter-spacing: -.01em; }
+.num { font-variant-numeric: tabular-nums; }
+svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+/* ---------- 文档外壳 / 窗口 / 侧栏 (同 v6) ---------- */
+.doc { max-width: 1500px; margin: 0 auto; padding: 28px 24px 60px; }
+.doc-head { display: flex; gap: 24px; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; margin-bottom: 20px; }
+.doc-head h1 { font-size: 20px; margin: 0 0 4px; letter-spacing: -.01em; }
+.doc-head p { margin: 0; color: var(--ink-3); max-width: 820px; }
+.doc-ctrl { display: flex; gap: 8px; flex-wrap: wrap; }
+.window.tall { height: auto; }
+.window { display: grid; grid-template-columns: 236px 1fr; height: 1020px; border-radius: 14px; overflow: hidden; background: var(--bg);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 10%), 0 30px 80px -30px rgb(0 0 0 / 35%); }
+.sidebar { background: var(--sidebar); display: flex; flex-direction: column; padding: 40px 12px 12px; gap: 2px; min-height: 0; overflow: auto; }
+.lights { position: absolute; margin: -28px 0 0 6px; display: flex; gap: 8px; }
+.lights i { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; } .lights i:nth-child(2){background:#febc2e} .lights i:nth-child(3){background:#28c840}
+.brand { display: flex; align-items: center; gap: 10px; padding: 6px 8px 16px; }
+.brand img { width: 30px; height: 30px; border-radius: 8px; }
+.brand b { display: block; font-size: 14px; letter-spacing: -.01em; }
+.brand small { display: block; color: var(--ink-3); font-size: 11.5px; margin-top: -1px; }
+.nav-label { font-size: 11px; color: var(--ink-4); padding: 14px 10px 4px; letter-spacing: .02em; }
+.nav-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 10px; border-radius: 9px; color: var(--ink-2); text-align: left; }
+.nav-item svg { color: var(--ink-3); }
+.nav-item.active { background: var(--card); color: var(--ink); font-weight: 550; box-shadow: var(--sh-pill); }
+.nav-item.active svg { color: var(--accent); }
+.nav-item .end { margin-left: auto; font-size: 11.5px; color: var(--ink-4); font-variant-numeric: tabular-nums; }
+.nav-item .live-n { margin-left: auto; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 650; display: grid; place-items: center; font-variant-numeric: tabular-nums; }
+.side-foot { margin-top: auto; display: flex; flex-direction: column; gap: 8px; padding-top: 12px; }
+.proxy-card { background: var(--card); border-radius: 12px; padding: 10px 12px; box-shadow: var(--sh-pill); }
+.proxy-card .t { display: flex; align-items: center; gap: 8px; font-weight: 550; font-size: 12.5px; }
+.proxy-card .a { margin-top: 4px; color: var(--ink-3); font-size: 11.5px; }
+.side-tools { display: flex; align-items: center; gap: 2px; padding: 0 2px; }
+.side-tools .ver { margin-left: auto; font-size: 11.5px; color: var(--ink-4); }
+.icon-btn { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; color: var(--ink-3); }
+.icon-btn:hover { background: rgb(41 37 36 / 6%); color: var(--ink); }
+
+/* ---------- 通用件 ---------- */
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--idle); display: inline-block; flex: none; }
+.dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.err { background: var(--err); } .dot.acc { background: var(--accent); }
+.dot.pulse { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 50%, transparent); animation: pulse 2s infinite; }
+@keyframes pulse { 70% { box-shadow: 0 0 0 6px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
+.pill { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px; border-radius: 11px; font-size: 12px; font-weight: 500; white-space: nowrap; }
+.pill.ok { color: var(--ink-3); padding-left: 0; }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+.pill.err { background: var(--err-soft); color: var(--err); }
+.pill.mute { background: var(--well); color: var(--ink-3); }
+.pill .dot { width: 6px; height: 6px; }
+.pill.warn .dot { background: var(--warn); } .pill.err .dot { background: var(--err); }
+.btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 9px; font-weight: 500; white-space: nowrap; }
+.btn svg.i { width: 15px; height: 15px; }
+.btn.soft { background: var(--card); box-shadow: var(--sh-pill); }
+.btn.soft:hover { background: var(--well); }
+.btn.soft.on { background: var(--accent-soft); color: var(--accent); box-shadow: none; }
+.btn.sm { height: 24px; padding: 0 8px; font-size: 12px; border-radius: 7px; }
+.seg { display: inline-flex; padding: 3px; gap: 2px; background: var(--well); border-radius: 10px; }
+.seg button { height: 26px; padding: 0 11px; border-radius: 7px; color: var(--ink-3); font-size: 12.5px; font-weight: 500; white-space: nowrap; }
+.seg button:hover { color: var(--ink); }
+.seg button.on { background: var(--card); color: var(--ink); box-shadow: var(--sh-pill); }
+.plogo { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; font-weight: 700; font-size: 12px; color: #fff; flex: none; }
+.plogo.sm { width: 18px; height: 18px; border-radius: 5px; font-size: 9.5px; }
+.card { background: var(--card); border-radius: var(--r-lg); box-shadow: var(--sh-card); }
+.hero { background: var(--card); border-radius: 20px; box-shadow: var(--sh-hero); }
+
+
+/* ---------- 页面骨架 (同实时路由 v1) ---------- */
+.main { min-width: 0; min-height: 0; overflow: auto; }
+.page { max-width: 1180px; margin: 0 auto; padding: 32px 36px 56px; }
+.ph { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; flex-wrap: wrap; }
+.ph h1 { font-size: 22px; font-weight: 650; letter-spacing: -.015em; margin: 0; }
+.ph .sub { color: var(--ink-3); font-size: 13px; margin-top: 2px; }
+.ph .actions { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+.btn.primary { background: var(--accent); color: #fff; }
+.btn.primary:hover { background: var(--accent-2); }
+:root[data-mode="dark"] .btn.primary { color: #1a0c08; }
+.btn.ghost { color: var(--ink-3); } .btn.ghost:hover { background: var(--well); color: var(--ink); }
+.view { display: none; } .view.on { display: block; }
+.sec-card { padding: 18px 20px 16px; min-width: 0; }
+.sec-head { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+.sec-head h2 { font-size: 14.5px; font-weight: 620; margin: 0; }
+.sec-head .note { color: var(--ink-4); font-size: 12px; }
+.sec-head .end { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+.link { color: var(--ink-3); font-size: 12px; display: inline-flex; align-items: center; gap: 4px; }
+.link:hover { color: var(--accent); }
+.link svg.i { width: 13px; height: 13px; }
+.chip { height: 28px; padding: 0 11px; border-radius: 14px; display: inline-flex; align-items: center; gap: 6px; color: var(--ink-3); font-weight: 500; font-size: 12.5px; white-space: nowrap; }
+.chip b { font-weight: 600; color: var(--ink-4); font-variant-numeric: tabular-nums; }
+.chip:hover { background: var(--well); }
+.chip.on { background: var(--card); color: var(--ink); box-shadow: var(--sh-pill); }
+.chip.on b { color: var(--ink-3); }
+.chip.err, .chip.err b { color: var(--err); }
+.chip.warn, .chip.warn b { color: var(--warn); }
+.bar-gap { width: 1px; height: 18px; background: var(--well-2); margin: 0 4px; }
+.search { display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 10px; border-radius: 9px; background: var(--card); box-shadow: var(--sh-pill); color: var(--ink-4); min-width: 200px; }
+.search input { border: 0; outline: 0; background: none; font: inherit; color: var(--ink); width: 100%; }
+.search svg.i { width: 14px; height: 14px; }
+.tag { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 5px; font-size: 10.5px; font-weight: 560; background: var(--well); color: var(--ink-3); white-space: nowrap; }
+.tag.acc { background: var(--accent-soft); color: var(--accent); }
+.tag.line { background: transparent; box-shadow: inset 0 0 0 1px var(--well-2); }
+.tag.warn { background: var(--warn-soft); color: var(--warn); }
+.tip { position: fixed; z-index: 50; pointer-events: none; min-width: 180px; padding: 10px 12px; border-radius: 12px; background: var(--card); box-shadow: var(--sh-hero); font-size: 12px; opacity: 0; transform: translateY(4px); transition: opacity .12s, transform .12s var(--ease); }
+.tip.on { opacity: 1; transform: none; }
+.tip b { display: block; font-size: 12.5px; margin-bottom: 6px; }
+.tip .r { display: flex; justify-content: space-between; gap: 18px; color: var(--ink-3); align-items: center; }
+.tip .r i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; margin-right: 6px; }
+.tip .r span:last-child { color: var(--ink); font-variant-numeric: tabular-nums; font-weight: 550; }
+
+
+/* ============================================================
+ * 虚拟模型 v1
+ *   1. 内置 / 自定义切换: 页头下方居中的大号分段切换, 带图标 + 数量, 滑块指示当前项
+ *   2. 自定义虚拟模型: 表格 → 卡片。一张卡回答「客户端写什么 / 按什么顺序去哪 / 现在好不好」
+ *   3. 插件提供的虚拟模型 (联网搜索) 混排在同一列表, 带「社区插件」标签; 不能编辑 / 删除,
+ *      只能去插件设置或停用插件
+ *   4. 编辑器: 左表单 + 右侧实时路由预览
+ * 设计令牌与 design/subscriptions-stats-v1.html 一致。
+ * ============================================================ */
+.page { max-width: 1120px; }
+.ph { flex-direction: column; align-items: center; text-align: center; gap: 4px; margin-bottom: 20px; }
+.ph .sub { max-width: 560px; }
+
+/* ---------- 大号居中分段切换 ---------- */
+.big-seg { position: relative; display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 5px; border-radius: 14px; background: var(--well); margin: 4px auto 26px; box-shadow: inset 0 1px 2px rgb(41 37 36 / 6%); }
+.big-seg-wrap { display: flex; justify-content: center; }
+.big-seg .thumb { position: absolute; top: 5px; bottom: 5px; left: 5px; border-radius: 10px; background: var(--card); box-shadow: var(--sh-pill), 0 4px 12px -6px rgb(41 37 36 / 18%); transition: transform .22s var(--ease); }
+.big-seg button { position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; gap: 9px; height: 42px; min-width: 200px; padding: 0 22px; border-radius: 10px; font-size: 14px; font-weight: 560; color: var(--ink-3); transition: color .15s; }
+.big-seg button:hover { color: var(--ink); }
+.big-seg button.on { color: var(--ink); }
+.big-seg button svg.i { width: 17px; height: 17px; }
+.big-seg button.on svg.i { color: var(--accent); }
+.big-seg .n { min-width: 22px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--well-2); color: var(--ink-3); font-size: 11.5px; font-weight: 650; display: grid; place-items: center; font-variant-numeric: tabular-nums; }
+.big-seg button.on .n { background: var(--accent-soft); color: var(--accent); }
+@media (prefers-reduced-motion: reduce) { .big-seg .thumb { transition: none; } }
+
+/* ---------- 内置 (示意, 沿用现有卡片) ---------- */
+.vm-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.vm-mini { padding: 16px 18px; }
+.vm-mini .top { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.vm-mini .top b { font-family: var(--mono); font-size: 13px; }
+.vm-mini .top .tag { margin-left: auto; }
+.vm-mini .row { display: flex; align-items: center; gap: 8px; padding: 6px 0; color: var(--ink-2); font-size: 12.5px; }
+.vm-mini .row + .row { box-shadow: inset 0 1px 0 var(--hair); }
+.vm-mini .row .mono { margin-left: auto; color: var(--ink-3); font-size: 11.5px; }
+.ghost-note { margin-top: 14px; text-align: center; color: var(--ink-4); font-size: 12px; }
+
+/* ---------- 自定义: 工具栏 ---------- */
+.toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
+.toolbar .end { margin-left: auto; display: flex; gap: 8px; }
+.usage-strip { display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-radius: 12px; background: var(--well); color: var(--ink-3); font-size: 12.5px; margin-bottom: 16px; }
+.usage-strip code { font-family: var(--mono); font-size: 12px; background: var(--card); padding: 2px 7px; border-radius: 6px; color: var(--ink); box-shadow: var(--sh-pill); }
+.usage-strip svg.i { color: var(--ink-4); }
+
+/* ---------- 自定义: 卡片 ---------- */
+.cvm-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.cvm { display: flex; flex-direction: column; padding: 16px 18px 12px; min-width: 0; transition: box-shadow .15s var(--ease), transform .15s var(--ease); }
+.cvm:hover { box-shadow: var(--sh-hero); }
+.cvm-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.cvm-name { font-family: var(--mono); font-size: 14.5px; font-weight: 600; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cvm-head .icon-btn { width: 26px; height: 26px; }
+.cvm-head .icon-btn svg.i { width: 14px; height: 14px; }
+.cvm-head .right { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+.cvm-meta { display: flex; align-items: center; gap: 6px; margin: 6px 0 12px; flex-wrap: wrap; color: var(--ink-4); font-size: 12px; }
+.chain { display: flex; flex-direction: column; gap: 2px; padding: 4px; border-radius: 12px; background: var(--well); }
+.hop { display: grid; grid-template-columns: 22px 22px minmax(0, 1fr) 16px minmax(0, 1.15fr) auto; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 9px; }
+.hop.first { background: var(--card); box-shadow: var(--sh-pill); }
+.hop .idx { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 650; color: var(--ink-3); background: var(--well-2); font-variant-numeric: tabular-nums; }
+.hop.first .idx { background: var(--accent-soft); color: var(--accent); }
+.hop .sub { font-size: 12.5px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hop .arr { color: var(--ink-4); }
+.hop .arr svg.i { width: 13px; height: 13px; }
+.hop .model { font-family: var(--mono); font-size: 12px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hop .st { font-size: 11.5px; color: var(--ink-4); display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.hop.down .sub, .hop.down .model { color: var(--ink-4); text-decoration: line-through; text-decoration-color: var(--ink-4); }
+.cvm-foot { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding-top: 10px; box-shadow: inset 0 1px 0 var(--hair); color: var(--ink-3); font-size: 12px; }
+.cvm-foot .stat b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.cvm-foot svg.spark { width: 72px; height: 18px; overflow: visible; }
+.cvm-foot .acts { margin-left: auto; display: flex; gap: 4px; }
+
+/* 插件提供的虚拟模型 */
+.tag.plugin { gap: 4px; background: color-mix(in srgb, #7c5cff 12%, var(--card)); color: #6a48f0; }
+:root[data-mode="dark"] .tag.plugin { color: #b3a2ff; background: rgb(124 92 255 / 16%); }
+.tag.plugin svg.i { width: 11px; height: 11px; }
+.cvm.from-plugin { box-shadow: var(--sh-card), inset 0 0 0 1px color-mix(in srgb, #7c5cff 22%, transparent); }
+.cvm.from-plugin .chain { background: color-mix(in srgb, #7c5cff 5%, var(--well)); }
+.plugin-src { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-3); margin: 6px 0 12px; }
+.plugin-src b { color: var(--ink-2); font-weight: 560; }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 7px 14px; padding: 10px 12px; font-size: 12.5px; }
+.kv dt { color: var(--ink-3); }
+.kv dd { margin: 0; color: var(--ink); display: flex; align-items: center; gap: 6px; min-width: 0; }
+.mode-pills { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--card); box-shadow: var(--sh-pill); }
+.mode-pills span { height: 20px; padding: 0 8px; border-radius: 6px; font-size: 11.5px; display: inline-flex; align-items: center; color: var(--ink-4); }
+.mode-pills span.on { background: var(--accent-soft); color: var(--accent); font-weight: 560; }
+.only-note { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 11.5px; color: var(--ink-4); }
+.only-note svg.i { width: 13px; height: 13px; }
+.cvm.off { opacity: .62; }
+.cvm.off:hover { opacity: .85; }
+
+/* 新建占位卡 */
+.cvm-new { display: grid; place-items: center; min-height: 190px; border-radius: var(--r-lg); border: 1.5px dashed var(--well-2); color: var(--ink-3); text-align: center; transition: border-color .15s, color .15s, background .15s; }
+.cvm-new:hover { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 4%, transparent); }
+.cvm-new .plus { width: 38px; height: 38px; border-radius: 12px; background: var(--well); display: grid; place-items: center; margin: 0 auto 8px; }
+.cvm-new small { display: block; color: var(--ink-4); font-size: 12px; margin-top: 2px; }
+
+.store-hint { display: flex; align-items: center; gap: 14px; margin-top: 18px; padding: 14px 16px; }
+.store-hint .ic { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: color-mix(in srgb, #7c5cff 12%, var(--card)); color: #6a48f0; flex: none; }
+.store-hint p { margin: 0; color: var(--ink-3); font-size: 12.5px; }
+.store-hint b { display: block; color: var(--ink); font-size: 13px; font-weight: 600; }
+.store-hint .btn { margin-left: auto; }
+
+/* ---------- 编辑器 ---------- */
+.ed-head { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
+.ed-head h2 { margin: 0; font-size: 17px; font-weight: 650; }
+.ed-grid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
+.ed-card { padding: 20px 22px; }
+.ed-sec + .ed-sec { margin-top: 22px; padding-top: 20px; box-shadow: inset 0 1px 0 var(--hair); }
+.ed-sec h3 { margin: 0 0 4px; font-size: 13.5px; font-weight: 620; }
+.ed-sec .hint { margin: 0 0 12px; color: var(--ink-4); font-size: 12px; }
+.name-input { display: flex; align-items: center; height: 40px; border-radius: 10px; background: var(--card); box-shadow: 0 0 0 1px var(--well-2); font-family: var(--mono); font-size: 14px; overflow: hidden; }
+.name-input:focus-within { box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px var(--accent-ring); }
+.name-input .pre { padding: 0 4px 0 12px; color: var(--ink-4); }
+.name-input input { flex: 1; border: 0; outline: 0; background: none; font: inherit; color: var(--ink); height: 100%; }
+.name-input .ok { padding: 0 12px; color: var(--ok); display: flex; align-items: center; gap: 4px; font-family: var(--font); font-size: 12px; }
+.modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.mode-card { text-align: left; padding: 11px 12px; border-radius: 11px; box-shadow: 0 0 0 1px var(--well-2); transition: box-shadow .15s, background .15s; }
+.mode-card:hover { background: var(--well); }
+.mode-card.on { box-shadow: 0 0 0 1.5px var(--accent); background: color-mix(in srgb, var(--accent) 4%, var(--card)); }
+.mode-card b { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
+.mode-card.on b svg.i { color: var(--accent); }
+.mode-card small { display: block; margin-top: 3px; color: var(--ink-3); font-size: 11.5px; line-height: 1.45; }
+.targets { display: flex; flex-direction: column; gap: 8px; }
+.trow { display: grid; grid-template-columns: 16px 22px minmax(0, 1fr) minmax(0, 1fr) 28px; gap: 8px; align-items: center; padding: 8px; border-radius: 11px; background: var(--well); }
+.trow .grip { color: var(--ink-4); cursor: grab; display: grid; place-items: center; }
+.trow .grip svg.i { width: 14px; height: 14px; }
+.sel { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; border-radius: 9px; background: var(--card); box-shadow: var(--sh-pill); font-size: 12.5px; min-width: 0; }
+.sel span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sel.mono span { font-family: var(--mono); font-size: 12px; }
+.sel .chev { margin-left: auto; color: var(--ink-4); transform: rotate(90deg); }
+.sel .chev svg.i { width: 13px; height: 13px; }
+.trow .icon-btn { width: 28px; height: 28px; }
+.add-row { display: flex; align-items: center; justify-content: center; gap: 6px; height: 38px; border-radius: 11px; border: 1.5px dashed var(--well-2); color: var(--ink-3); font-weight: 500; width: 100%; }
+.add-row:hover { border-color: var(--accent); color: var(--accent); }
+.ed-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.btn.lg { height: 36px; padding: 0 16px; border-radius: 10px; }
+.preview { position: sticky; top: 16px; padding: 18px; }
+.preview h3 { margin: 0 0 12px; font-size: 13px; font-weight: 620; display: flex; align-items: center; gap: 6px; }
+.flow { display: flex; flex-direction: column; align-items: stretch; gap: 0; }
+.flow .node { display: flex; align-items: center; gap: 8px; padding: 9px 11px; border-radius: 10px; background: var(--well); font-size: 12.5px; }
+.flow .node.vm { background: var(--accent-soft); color: var(--accent); font-family: var(--mono); font-weight: 600; }
+.flow .node .mono { margin-left: auto; color: var(--ink-3); font-size: 11.5px; }
+.flow .link { height: 14px; width: 2px; background: var(--well-2); margin-left: 20px; }
+.flow .fan { display: flex; flex-direction: column; gap: 5px; padding-left: 14px; box-shadow: inset 2px 0 0 var(--well-2); margin-left: 19px; }
+.flow .fan .node { position: relative; }
+.flow .fan .node::before { content: ""; position: absolute; left: -14px; top: 50%; width: 12px; height: 2px; background: var(--well-2); }
+.snippet { margin-top: 16px; padding: 11px 12px; border-radius: 10px; background: #1c1917; color: #e7e5e4; font-family: var(--mono); font-size: 11.5px; line-height: 1.6; position: relative; }
+.snippet .k { color: #f0a58f; } .snippet .s { color: #a7d7a0; }
+.snippet .icon-btn { position: absolute; right: 6px; top: 6px; color: #a8a29e; width: 26px; height: 26px; }
+.snippet .icon-btn:hover { background: rgb(255 255 255 / 8%); color: #fff; }
+
+/* ---------- 文档说明 ---------- */
+.notes { margin-top: 26px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.notes .card { padding: 16px 18px; }
+.notes h3 { margin: 0 0 8px; font-size: 13.5px; }
+.notes ul { margin: 0; padding-left: 18px; color: var(--ink-2); font-size: 12.5px; }
+.notes li + li { margin-top: 4px; }
+.notes code { font-family: var(--mono); font-size: 11.5px; background: var(--well); padding: 1px 5px; border-radius: 4px; }
+
+@media (max-width: 900px) {
+  .window { grid-template-columns: 1fr; height: auto; }
+  .sidebar { display: none; }
+  .page { padding: 20px 16px 40px; }
+  .big-seg button { min-width: 0; padding: 0 14px; }
+  .vm-grid, .cvm-grid, .ed-grid, .notes, .modes { grid-template-columns: 1fr; }
+}
+svg.spark path.a { fill: color-mix(in srgb, var(--accent) 12%, transparent); stroke: none; }
+svg.spark path.l { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-linejoin: round; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute"><defs>
+  <symbol id="book" viewBox="0 0 24 24"><path d="M2 4h7a3 3 0 0 1 3 3v13a2 2 0 0 0-2-2H2zM22 4h-7a3 3 0 0 0-3 3v13a2 2 0 0 1 2-2h8z"/></symbol>
+  <symbol id="activity" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></symbol>
+  <symbol id="layers" viewBox="0 0 24 24"><path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5M2 12l10 5 10-5"/></symbol>
+  <symbol id="key" viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.8-9.8M17 6l3 3M14 9l2 2"/></symbol>
+  <symbol id="scroll" viewBox="0 0 24 24"><path d="M15 12h-5M15 8h-5M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M7 15v2M11 10v7M15 12v5M19 6v11"/></symbol>
+  <symbol id="receipt" viewBox="0 0 24 24"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1z"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8M12 17.5v-11"/></symbol>
+  <symbol id="db" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5M3 12a9 3 0 0 0 18 0"/></symbol>
+  <symbol id="gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></symbol>
+  <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></symbol>
+  <symbol id="sunmoon" viewBox="0 0 24 24"><path d="M12 8a2.8 2.8 0 0 0 4 4 4 4 0 1 1-4-4M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2"/></symbol>
+  <symbol id="term" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6M12 19h8"/></symbol>
+  <symbol id="braces" viewBox="0 0 24 24"><path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5a2 2 0 0 0 2 2h1M16 21h1a2 2 0 0 0 2-2v-5a2 2 0 0 1 2-2 2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/></symbol>
+  <symbol id="laptop" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="11" rx="2"/><path d="M2 20h20"/></symbol>
+  <symbol id="bubble" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 21l1.9-5.4A8 8 0 1 1 21 12z"/></symbol>
+  <symbol id="pause" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path d="m7 4 13 8-13 8z"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="zap" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></symbol>
+  <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="chat" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol>
+  <symbol id="bot" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 8V4M9 13v2M15 13v2"/></symbol>
+  <symbol id="shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="tag" viewBox="0 0 24 24"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1"/></symbol>
+  <symbol id="compress" viewBox="0 0 24 24"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/></symbol>
+  <symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></symbol>
+  <symbol id="q" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/></symbol>
+  <symbol id="coins" viewBox="0 0 24 24"><ellipse cx="9" cy="7" rx="6" ry="3"/><path d="M3 7v5c0 1.7 2.7 3 6 3s6-1.3 6-3V7"/><path d="M9 15v2c0 1.7 2.7 3 6 3s6-1.3 6-3v-5c0-1.7-2.7-3-6-3"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8M21 3v5h-5"/></symbol>
+  <symbol id="copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></symbol>
+  <symbol id="plug" viewBox="0 0 24 24"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4"/></symbol>
+  <symbol id="alert" viewBox="0 0 24 24"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></symbol>
+  <symbol id="wallet" viewBox="0 0 24 24"><path d="M20 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0 0 4h15v4M20 17v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5"/><path d="M22 11h-5a2 2 0 0 0 0 4h5z"/></symbol>
+  <symbol id="wrench" viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0 5 5L22 14l-8 8-2.3-2.3a4 4 0 0 0-5-5L2 10l8-8z"/></symbol>
+</defs></svg>
+
+<div class="doc">
+<svg width="0" height="0" style="position:absolute"><defs>
+  <symbol id="grip" viewBox="0 0 24 24"><circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/></symbol>
+  <symbol id="trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></symbol>
+  <symbol id="pencil" viewBox="0 0 24 24"><path d="M17 3a2.8 2.8 0 0 1 4 4L7.5 20.5 2 22l1.5-5.5z"/></symbol>
+  <symbol id="more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+  <symbol id="list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+  <symbol id="shuffle" viewBox="0 0 24 24"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></symbol>
+  <symbol id="pin" viewBox="0 0 24 24"><path d="M12 17v5M9 10.8V4h6v6.8l3 3.2v2H6v-2z"/></symbol>
+  <symbol id="ext" viewBox="0 0 24 24"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol>
+  <symbol id="power" viewBox="0 0 24 24"><path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.8 0"/></symbol>
+  <symbol id="sliders" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></symbol>
+</defs></svg>
+  <header class="doc-head">
+    <div>
+      <h1>虚拟模型 —— 重设计 v1</h1>
+      <p>① 内置 / 自定义的切换改为页头下方居中的大号分段切换（图标 + 数量 + 滑块）；② 自定义虚拟模型从表格改为卡片，一眼看清「客户端写什么 → 按什么顺序去哪 → 现在好不好」；③ 联网搜索插件提供的虚拟模型混排进列表，带「社区插件」标签；④ 新建 / 编辑改为左表单 + 右侧实时预览。页面数据为模拟。</p>
+    </div>
+    <div class="doc-ctrl">
+      <div class="seg" id="viewSeg"><button data-v="builtin">内置</button><button class="on" data-v="custom">自定义</button><button data-v="editor">新建 / 编辑</button></div>
+      <div class="seg" id="accSeg"><button class="on" data-v="coral">珊瑚</button><button data-v="blue">蓝</button></div>
+      <div class="seg" id="modeSeg"><button class="on" data-v="light">浅色</button><button data-v="dark">暗色</button></div>
+    </div>
+  </header>
+
+  <div class="window tall">
+    <aside class="sidebar">
+      <div class="lights"><i></i><i></i><i></i></div>
+      <div class="brand"><img src="data:image/png;base64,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" alt=""><div><b>cc-router</b><small>多订阅路由</small></div></div>
+      <button class="nav-item"><svg class="i"><use href="#book"/></svg>接入指南</button>
+      <div class="nav-label">路由</div>
+      <button class="nav-item"><svg class="i"><use href="#activity"/></svg>实时路由</button>
+      <button class="nav-item active"><svg class="i"><use href="#layers"/></svg>虚拟模型<span class="end">10</span></button>
+      <button class="nav-item" ><svg class="i"><use href="#key"/></svg>订阅管理<span class="end" id="navSubsN">10</span></button>
+      <div class="nav-label">观测</div>
+      <button class="nav-item"><svg class="i"><use href="#scroll"/></svg>请求日志</button>
+      <button class="nav-item" ><svg class="i"><use href="#i-chart"/></svg>数据统计</button>
+      <button class="nav-item"><svg class="i"><use href="#receipt"/></svg>用量小票</button>
+      <div class="nav-label">系统</div>
+      <button class="nav-item"><svg class="i"><use href="#gear"/></svg>设置</button>
+      <button class="nav-item"><svg class="i"><use href="#db"/></svg>备份与迁移</button>
+      <button class="nav-item"><svg class="i"><use href="#info"/></svg>关于</button>
+      <div class="side-foot">
+        <div class="proxy-card">
+          <div class="t"><span class="dot ok pulse"></span>代理运行中</div>
+          <div class="a mono">127.0.0.1:23456</div>
+        </div>
+        <div class="side-tools">
+          <button class="icon-btn" id="sideMode" title="明暗模式"><svg class="i"><use href="#sunmoon"/></svg></button>
+          <span class="ver mono">v7.2.0</span>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div class="page">
+        <div class="ph">
+          <h1>虚拟模型</h1>
+          <div class="sub">客户端只写虚拟模型名，cc-router 按你配置的顺序把请求送到对应订阅的真实模型。</div>
+        </div>
+
+        <div class="big-seg-wrap">
+          <div class="big-seg" id="bigSeg" role="tablist" aria-label="虚拟模型类型">
+            <span class="thumb" id="thumb"></span>
+            <button role="tab" data-v="builtin"><svg class="i"><use href="#layers"/></svg>内置虚拟模型<span class="n">6</span></button>
+            <button role="tab" data-v="custom" class="on"><svg class="i"><use href="#sliders"/></svg>自定义虚拟模型<span class="n">4</span></button>
+          </div>
+        </div>
+
+        <!-- ================= 内置 (示意) ================= -->
+        <section class="view" id="view-builtin">
+          <div class="vm-grid">
+            <div class="card vm-mini"><div class="top"><b>model-opus</b><span class="tag">顺序</span></div>
+              <div class="row"><span class="plogo sm" style="background:#d97757">A</span>Anthropic 主号<span class="mono">claude-opus-5-5</span></div>
+              <div class="row"><span class="plogo sm" style="background:#3859ff">Z</span>智谱 GLM<span class="mono">glm-5</span></div></div>
+            <div class="card vm-mini"><div class="top"><b>model-sonnet</b><span class="tag">轮询</span></div>
+              <div class="row"><span class="plogo sm" style="background:#4d6bfe">D</span>DeepSeek<span class="mono">deepseek-flash</span></div>
+              <div class="row"><span class="plogo sm" style="background:#16191e">K</span>Kimi<span class="mono">kimi-k3</span></div></div>
+            <div class="card vm-mini"><div class="top"><b>model-haiku</b><span class="tag">顺序</span></div>
+              <div class="row"><span class="plogo sm" style="background:#4d6bfe">D</span>DeepSeek<span class="mono">deepseek-flash</span></div></div>
+            <div class="card vm-mini"><div class="top"><b>model-fable</b><span class="tag">粘性</span></div>
+              <div class="row"><span class="plogo sm" style="background:#d97757">A</span>Anthropic 主号<span class="mono">claude-fable-5-2</span></div></div>
+            <div class="card vm-mini"><div class="top"><b>fallback</b><span class="tag">顺序</span></div>
+              <div class="row"><span class="plogo sm" style="background:#6467f2">O</span>OpenRouter<span class="mono">透传</span></div></div>
+            <div class="card vm-mini"><div class="top"><b>model-jev</b><span class="tag">顺序</span></div>
+              <div class="row"><span class="plogo sm" style="background:#0f766e">T</span>TypeSafe<span class="mono">clef-flash</span></div></div>
+          </div>
+          <div class="ghost-note">内置页内容不变（沿用现有卡片与分时路由图），这里只示意切换后的位置关系。</div>
+        </section>
+
+        <!-- ================= 自定义 ================= -->
+        <section class="view on" id="view-custom">
+          <div class="toolbar">
+            <div class="search"><svg class="i"><use href="#search"/></svg><input placeholder="搜索名称、订阅或模型"></div>
+            <div class="bar-gap"></div>
+            <button class="chip on">全部 <b>4</b></button>
+            <button class="chip">我创建的 <b>2</b></button>
+            <button class="chip"><svg class="i" style="width:13px;height:13px"><use href="#plug"/></svg>来自插件 <b>2</b></button>
+            <div class="end"><button class="btn primary" data-go="editor"><svg class="i"><use href="#plus"/></svg>新建虚拟模型</button></div>
+          </div>
+
+          <div class="usage-strip"><svg class="i"><use href="#info"/></svg>
+            <span>在客户端里把模型名写成 <code>model-coder</code> 这样的名字即可使用；与内置虚拟模型同名的不允许创建。</span></div>
+
+          <div class="cvm-grid">
+            <!-- 用户创建: 多目标 -->
+            <article class="card cvm">
+              <div class="cvm-head">
+                <span class="cvm-name">model-coder</span>
+                <button class="icon-btn" title="复制名称"><svg class="i"><use href="#copy"/></svg></button>
+                <div class="right"><span class="pill ok"><span class="dot ok"></span>2 / 2 可用</span></div>
+              </div>
+              <div class="cvm-meta"><span class="tag"><svg class="i" style="width:11px;height:11px;margin-right:3px"><use href="#list"/></svg>顺序</span>失败时按顺序切到下一个</div>
+              <div class="chain">
+                <div class="hop first"><span class="idx">1</span><span class="plogo sm" style="background:#16191e">K</span><span class="sub">Kimi 国内版</span><span class="arr"><svg class="i"><use href="#arrow"/></svg></span><span class="model">kimi-k3.1-pro</span><span class="st"><span class="dot ok"></span>首选</span></div>
+                <div class="hop"><span class="idx">2</span><span class="plogo sm" style="background:#4d6bfe">D</span><span class="sub">DeepSeek</span><span class="arr"><svg class="i"><use href="#arrow"/></svg></span><span class="model">deepseek-v4-pro</span><span class="st"><span class="dot ok"></span>备用</span></div>
+              </div>
+              <div class="cvm-foot">
+                <span class="stat">今日 <b>312</b> 次</span><span class="stat">成功率 <b>99.4%</b></span>
+                <svg class="spark" viewBox="0 0 72 18"><path class="a" d="M0 14 L8 12 L16 13 L24 8 L32 10 L40 6 L48 9 L56 4 L64 7 L72 5 L72 18 L0 18Z"/><path class="l" d="M0 14 L8 12 L16 13 L24 8 L32 10 L40 6 L48 9 L56 4 L64 7 L72 5"/></svg>
+                <div class="acts"><button class="btn sm soft" data-go="editor"><svg class="i"><use href="#pencil"/></svg>编辑</button><button class="icon-btn" title="更多：复制配置 / 删除"><svg class="i"><use href="#more"/></svg></button></div>
+              </div>
+            </article>
+
+            <!-- 插件提供: DeepSeek 联网搜索 (搜索 API 模式) -->
+            <article class="card cvm from-plugin">
+              <div class="cvm-head">
+                <span class="cvm-name">model-search-deepseek</span>
+                <span class="tag plugin"><svg class="i"><use href="#plug"/></svg>社区插件</span>
+                <div class="right"><span class="pill ok"><span class="dot ok"></span>已启用</span></div>
+              </div>
+              <div class="plugin-src"><span class="plogo sm" style="background:#4d6bfe">D</span>由插件 <b>DeepSeek 联网搜索</b> 提供 · v1.0.0 · cc-router 官方</div>
+              <div class="chain">
+                <dl class="kv">
+                  <dt>搜索方式</dt><dd><span class="mode-pills"><span class="on">搜索 API</span><span>模型搜索</span></span></dd>
+                  <dt>Key 来源</dt><dd><span class="plogo sm" style="background:#4d6bfe">D</span>DeepSeek（订阅）</dd>
+                  <dt>每次结果</dt><dd class="num">10 条</dd>
+                </dl>
+              </div>
+              <div class="only-note"><svg class="i"><use href="#globe"/></svg>自动接管所有联网搜索请求；不能用于普通对话</div>
+              <div class="cvm-foot">
+                <span class="stat">今日 <b>46</b> 次搜索</span><span class="stat">约 <b>$0.03</b></span>
+                <div class="acts"><button class="btn sm soft"><svg class="i"><use href="#ext"/></svg>插件设置</button><button class="icon-btn" title="停用插件"><svg class="i"><use href="#power"/></svg></button></div>
+              </div>
+            </article>
+
+            <!-- 用户创建: 单目标, 有一个订阅冷却 -->
+            <article class="card cvm">
+              <div class="cvm-head">
+                <span class="cvm-name">model-review</span>
+                <button class="icon-btn" title="复制名称"><svg class="i"><use href="#copy"/></svg></button>
+                <div class="right"><span class="pill warn"><span class="dot"></span>1 / 2 可用</span></div>
+              </div>
+              <div class="cvm-meta"><span class="tag"><svg class="i" style="width:11px;height:11px;margin-right:3px"><use href="#shuffle"/></svg>轮询</span>请求轮流分配</div>
+              <div class="chain">
+                <div class="hop first"><span class="idx">1</span><span class="plogo sm" style="background:#d97757">A</span><span class="sub">Anthropic 主号</span><span class="arr"><svg class="i"><use href="#arrow"/></svg></span><span class="model">claude-sonnet-5-5</span><span class="st"><span class="dot ok"></span>可用</span></div>
+                <div class="hop down"><span class="idx">2</span><span class="plogo sm" style="background:#3859ff">Z</span><span class="sub">智谱 GLM</span><span class="arr"><svg class="i"><use href="#arrow"/></svg></span><span class="model">glm-5</span><span class="st"><span class="dot warn"></span>冷却 3 分钟</span></div>
+              </div>
+              <div class="cvm-foot">
+                <span class="stat">今日 <b>58</b> 次</span><span class="stat">成功率 <b>96.6%</b></span>
+                <svg class="spark" viewBox="0 0 72 18"><path class="a" d="M0 10 L8 11 L16 9 L24 12 L32 8 L40 13 L48 10 L56 12 L64 9 L72 11 L72 18 L0 18Z"/><path class="l" d="M0 10 L8 11 L16 9 L24 12 L32 8 L40 13 L48 10 L56 12 L64 9 L72 11"/></svg>
+                <div class="acts"><button class="btn sm soft" data-go="editor"><svg class="i"><use href="#pencil"/></svg>编辑</button><button class="icon-btn"><svg class="i"><use href="#more"/></svg></button></div>
+              </div>
+            </article>
+
+            <!-- 插件提供: 自选模型联网搜索 (已停用) -->
+            <article class="card cvm from-plugin off">
+              <div class="cvm-head">
+                <span class="cvm-name">model-search-custom</span>
+                <span class="tag plugin"><svg class="i"><use href="#plug"/></svg>社区插件</span>
+                <div class="right"><span class="pill mute"><span class="dot"></span>已停用</span></div>
+              </div>
+              <div class="plugin-src"><span class="plogo sm" style="background:#7c5cff">S</span>由插件 <b>自选模型联网搜索</b> 提供 · v1.0.0 · cc-router 官方</div>
+              <div class="chain">
+                <div class="hop first"><span class="idx">1</span><span class="plogo sm" style="background:#d97757">A</span><span class="sub">Anthropic 主号</span><span class="arr"><svg class="i"><use href="#arrow"/></svg></span><span class="model">claude-haiku-5-5</span><span class="st"><span class="tag acc">已验证</span></span></div>
+                <dl class="kv" style="padding:6px 8px 4px"><dt>思考</dt><dd>关闭（更快、更省）</dd></dl>
+              </div>
+              <div class="only-note"><svg class="i"><use href="#globe"/></svg>启用后接管联网搜索请求；同时启用多个时按插件先后顺序</div>
+              <div class="cvm-foot">
+                <span class="stat">未启用</span>
+                <div class="acts"><button class="btn sm soft"><svg class="i"><use href="#ext"/></svg>插件设置</button><button class="btn sm primary"><svg class="i"><use href="#power"/></svg>启用</button></div>
+              </div>
+            </article>
+
+            <button class="cvm-new" data-go="editor"><div><div class="plus"><svg class="i"><use href="#plus"/></svg></div>新建虚拟模型<small>给一组订阅起个名字，客户端直接写这个名字</small></div></button>
+          </div>
+
+          <div class="card store-hint">
+            <span class="ic"><svg class="i"><use href="#globe"/></svg></span>
+            <p><b>想让不支持联网搜索的模型也能搜索？</b>从插件商店安装「DeepSeek 联网搜索」「Kimi 联网搜索」或「自选模型联网搜索」，安装后会出现在这里。</p>
+            <button class="btn soft"><svg class="i"><use href="#plug"/></svg>打开插件商店</button>
+          </div>
+        </section>
+
+        <!-- ================= 编辑器 ================= -->
+        <section class="view" id="view-editor">
+          <div class="ed-head">
+            <button class="btn ghost sm" data-go="custom"><svg class="i" style="transform:rotate(180deg)"><use href="#chev"/></svg>自定义虚拟模型</button>
+            <h2>新建虚拟模型</h2>
+          </div>
+          <div class="ed-grid">
+            <div class="card ed-card">
+              <div class="ed-sec">
+                <h3>名称</h3>
+                <p class="hint">客户端里写的模型名。只能用小写字母、数字和连字符，保存后不能改。</p>
+                <div class="name-input"><span class="pre">model-</span><input value="coder"><span class="ok"><svg class="i" style="width:14px;height:14px"><use href="#check"/></svg>可用</span></div>
+              </div>
+              <div class="ed-sec">
+                <h3>调度方式</h3>
+                <p class="hint">有多个目标时，请求怎么分配。</p>
+                <div class="modes">
+                  <button class="mode-card on"><b><svg class="i"><use href="#list"/></svg>顺序</b><small>总用第 1 个，失败才切下一个</small></button>
+                  <button class="mode-card"><b><svg class="i"><use href="#shuffle"/></svg>轮询</b><small>请求轮流分到每个目标</small></button>
+                  <button class="mode-card"><b><svg class="i"><use href="#pin"/></svg>粘性</b><small>同一会话固定在一个目标，利于缓存</small></button>
+                </div>
+              </div>
+              <div class="ed-sec">
+                <h3>目标</h3>
+                <p class="hint">每行一个订阅 + 它的真实模型。拖动左侧手柄调整顺序。</p>
+                <div class="targets">
+                  <div class="trow"><span class="grip"><svg class="i"><use href="#grip"/></svg></span><span class="hop first" style="padding:0;background:none;box-shadow:none"><span class="idx">1</span></span>
+                    <div class="sel"><span class="plogo sm" style="background:#16191e">K</span><span>Kimi 国内版</span><span class="chev"><svg class="i"><use href="#chev"/></svg></span></div>
+                    <div class="sel mono"><span>kimi-k3.1-pro</span><span class="chev"><svg class="i"><use href="#chev"/></svg></span></div>
+                    <button class="icon-btn" title="移除"><svg class="i"><use href="#trash"/></svg></button></div>
+                  <div class="trow"><span class="grip"><svg class="i"><use href="#grip"/></svg></span><span class="hop" style="padding:0;background:none"><span class="idx">2</span></span>
+                    <div class="sel"><span class="plogo sm" style="background:#4d6bfe">D</span><span>DeepSeek</span><span class="chev"><svg class="i"><use href="#chev"/></svg></span></div>
+                    <div class="sel mono"><span>deepseek-v4-pro</span><span class="chev"><svg class="i"><use href="#chev"/></svg></span></div>
+                    <button class="icon-btn" title="移除"><svg class="i"><use href="#trash"/></svg></button></div>
+                  <button class="add-row"><svg class="i"><use href="#plus"/></svg>添加目标</button>
+                </div>
+              </div>
+              <div class="ed-foot"><button class="btn soft lg" data-go="custom">取消</button><button class="btn primary lg" data-go="custom">保存</button></div>
+            </div>
+
+            <aside class="card preview">
+              <h3><svg class="i"><use href="#activity"/></svg>请求会怎么走</h3>
+              <div class="flow">
+                <div class="node"><svg class="i"><use href="#laptop"/></svg>客户端<span class="mono">model: model-coder</span></div>
+                <div class="link"></div>
+                <div class="node vm">model-coder<span class="mono" style="color:inherit;opacity:.7">顺序</span></div>
+                <div class="link"></div>
+                <div class="fan">
+                  <div class="node"><span class="plogo sm" style="background:#16191e">K</span>Kimi 国内版<span class="mono">kimi-k3.1-pro</span></div>
+                  <div class="node" style="opacity:.7"><span class="plogo sm" style="background:#4d6bfe">D</span>失败时 → DeepSeek<span class="mono">deepseek-v4-pro</span></div>
+                </div>
+              </div>
+              <div class="snippet"><button class="icon-btn" title="复制"><svg class="i"><use href="#copy"/></svg></button><span class="k">"model"</span>: <span class="s">"model-coder"</span></div>
+            </aside>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <div class="notes">
+    <div class="card"><h3>切换栏</h3><ul>
+      <li>从页头左侧的小号单选组，改为页头下方<b>居中</b>的大号分段切换：高 42px、每项最小宽 200px、带图标和数量。</li>
+      <li>白色滑块在两项之间平移（220ms），遵守 <code>prefers-reduced-motion</code>。</li>
+      <li>页头标题与副标题一起居中，副标题在两个视图里都显示。</li>
+      <li>当前视图写进 URL（<code>/virtual-models?tab=custom</code>），刷新与跳转都不丢。</li>
+    </ul></div>
+    <div class="card"><h3>插件提供的虚拟模型</h3><ul>
+      <li>名字由插件 id 推导：<code>model-</code> + 插件 id（如 <code>model-search-deepseek</code>）；与用户已有名字冲突时，插件那张卡显示冲突提示，不生效。</li>
+      <li>「社区插件」紫色标签 + 一行来源（插件名 · 版本 · 作者）；卡片没有编辑和删除，只有「插件设置」和启用 / 停用。</li>
+      <li>只接收联网搜索请求：写这个名字发普通对话返回 400；插件启用后自动接管搜索请求，不需要再配改道规则。</li>
+      <li>停用的插件卡片半透明，仍保留在列表里，方便一键启用。</li>
+    </ul></div>
+    <div class="card"><h3>自定义卡片</h3><ul>
+      <li>一张卡三段：名称（可复制）+ 可用数 → 有序目标链（首选高亮，冷却 / 失效划线并写原因）→ 今日次数、成功率、迷你趋势。</li>
+      <li>目标的实时状态与路由闪烁沿用 <code>useRouteFlash</code>，不新增后端接口；今日统计复用请求日志聚合。</li>
+      <li>筛选：全部 / 我创建的 / 来自插件；末尾放虚线「新建」卡。</li>
+    </ul></div>
+    <div class="card"><h3>编辑器</h3><ul>
+      <li>名称输入带固定前缀 <code>model-</code>，实时校验格式与重名。</li>
+      <li>调度方式用三张说明卡代替下拉框；「高级」折叠去掉，多个目标直接平铺，拖动排序代替「上移」按钮。</li>
+      <li>右侧预览随输入实时更新，并给出可复制的 <code>"model"</code> 写法。</li>
+    </ul></div>
+  </div>
+</div>
+
+<script>
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const root = document.documentElement;
+function placeThumb() {
+  const on = $('#bigSeg button.on'), th = $('#thumb');
+  if (!on) return;
+  th.style.width = on.offsetWidth + 'px';
+  th.style.transform = `translateX(${on.offsetLeft - 5}px)`;
+}
+function setView(v) {
+  const tab = v === 'editor' ? 'custom' : v;
+  $$('.view').forEach(x => x.classList.toggle('on', x.id === 'view-' + v));
+  $$('#bigSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === tab));
+  $$('#viewSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+  $('.big-seg-wrap').style.display = v === 'editor' ? 'none' : '';
+  $('.ph').style.display = v === 'editor' ? 'none' : '';
+  placeThumb();
+  $('.main').scrollTop = 0;
+}
+$$('#bigSeg button').forEach(b => b.onclick = () => setView(b.dataset.v));
+$$('#viewSeg button').forEach(b => b.onclick = () => setView(b.dataset.v));
+$$('[data-go]').forEach(b => b.addEventListener('click', () => setView(b.dataset.go)));
+function setMode(v) { root.dataset.mode = v; $$('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === v)); }
+$$('#modeSeg button').forEach(b => b.onclick = () => setMode(b.dataset.v));
+$('#sideMode').onclick = () => setMode(root.dataset.mode === 'dark' ? 'light' : 'dark');
+$$('#accSeg button').forEach(b => b.onclick = () => { root.dataset.accent = b.dataset.v; $$('#accSeg button').forEach(x => x.classList.toggle('on', x === b)); });
+$$('.mode-card').forEach(c => c.onclick = () => $$('.mode-card').forEach(x => x.classList.toggle('on', x === c)));
+$$('.toolbar .chip').forEach(c => c.onclick = () => $$('.toolbar .chip').forEach(x => x.classList.toggle('on', x === c)));
+addEventListener('resize', placeThumb);
+requestAnimationFrame(placeThumb);
+</script>
+</body>
+</html>

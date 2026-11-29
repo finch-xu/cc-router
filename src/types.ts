@@ -1474,9 +1474,20 @@ export interface PluginSource {
 
 export type RuleParamDecl =
   | { id: string; type: "string"; label: import("@/plugins/manifest").LocalizedText; default?: string; optional?: boolean }
-  | { id: string; type: "number"; label: import("@/plugins/manifest").LocalizedText; default?: number; optional?: boolean }
+  | { id: string; type: "number"; label: import("@/plugins/manifest").LocalizedText; default?: number; optional?: boolean; min?: number; max?: number }
   | { id: string; type: "bool"; label: import("@/plugins/manifest").LocalizedText; default?: boolean; optional?: boolean }
-  | { id: string; type: "enum"; values: string[]; label: import("@/plugins/manifest").LocalizedText; default?: string; optional?: boolean }
+  | {
+      id: string;
+      type: "enum";
+      values: string[];
+      /** 联网搜索插件: 每个取值的上屏文字 */
+      value_labels?: Record<string, import("@/plugins/manifest").LocalizedText>;
+      label: import("@/plugins/manifest").LocalizedText;
+      default?: string;
+      optional?: boolean;
+    }
+  /** 联网搜索插件: 选一条订阅 (值 = 订阅 id); providers 为空 = 任意 Anthropic 透传订阅 */
+  | { id: string; type: "subscription"; providers?: string[]; label: import("@/plugins/manifest").LocalizedText; optional?: boolean }
   | { id: string; type: "virtual_model"; label: import("@/plugins/manifest").LocalizedText; default?: string; optional?: boolean }
   | { id: string; type: "base_url"; label: import("@/plugins/manifest").LocalizedText; default?: string; optional?: boolean }
   | { id: string; type: "secret"; label: import("@/plugins/manifest").LocalizedText; optional?: boolean };
@@ -1609,7 +1620,49 @@ export type PluginCapabilities =
       /** 模板引用的事件字段 */
       fields: string[];
       params: RuleParamDecl[];
+    }
+  | {
+      kind: "search";
+      /** 搜索 API 做法会连接的域名 (只会是所选订阅自己厂商的域名) */
+      hosts: string[];
+      backends: ("api" | "model")[];
+      /** Key 可以来自哪些厂商的订阅; 空 = 任意 Anthropic 透传订阅 */
+      key_providers: string[];
+      params: RuleParamDecl[];
     };
+
+/** 对齐 Rust `commands::plugins::PluginVirtualModelDto`: 联网搜索插件提供的虚拟模型 */
+export interface PluginVirtualModelDto {
+  /** `model-<插件 id>` */
+  name: string;
+  plugin_id: string;
+  plugin_name: import("@/plugins/manifest").LocalizedText;
+  version: string;
+  author?: string | null;
+  enabled: boolean;
+  /** 正在接管搜索请求的那个 */
+  active: boolean;
+  backend: "api" | "model";
+  key_subscription_id?: string | null;
+  model?: string | null;
+  thinking?: boolean | null;
+  count?: number | null;
+  missing_params: string[];
+  /** 订阅不可用之类的问题 (中文) */
+  problem?: string | null;
+  name_conflict: boolean;
+}
+
+/** 对齐 Rust `proxy::search_fulfill::SearchTestResult` */
+export interface SearchTestResult {
+  ok: boolean;
+  backend: "api" | "model";
+  results: number;
+  latency_ms: number;
+  error?: string | null;
+  /** [标题, 链接] */
+  samples: [string, string][];
+}
 
 export interface PluginCapabilityDiff {
   added_hosts: string[];

@@ -1,0 +1,74 @@
+{
+  "searchApi": 1,
+  "params": [
+    {
+      "id": "key",
+      "type": "subscription",
+      "providers": [
+        "moonshot"
+      ],
+      "label": {
+        "zh": "使用哪条 Kimi 订阅（开放平台，中国版或国际版）",
+        "zh-Hant": "使用哪個 Kimi 訂閱（開放平台，中國版或國際版）",
+        "en": "Kimi subscription to use (platform, China or global)",
+        "ja": "使用する Kimi サブスクリプション（プラットフォーム、中国版またはグローバル版）"
+      }
+    },
+    {
+      "id": "count",
+      "type": "number",
+      "min": 1,
+      "max": 20,
+      "default": 8,
+      "label": {
+        "zh": "每次返回结果数",
+        "zh-Hant": "每次回傳結果數",
+        "en": "Results per search",
+        "ja": "1 回の検索結果数"
+      }
+    }
+  ],
+  "backends": {
+    "api": {
+      "key": "key",
+      "endpoints": {
+        "moonshot": {
+          "cn_endpoint": "https://api.moonshot.cn/v1/tools/search_pro",
+          "global_endpoint": "https://api.moonshot.ai/v1/tools/search_pro"
+        }
+      },
+      "auth": {
+        "header": "authorization",
+        "format": "Bearer {api_key}"
+      },
+      "body": {
+        "text_query": {
+          "from": "query",
+          "max_chars": 200
+        },
+        "limit": {
+          "from": "params.count"
+        }
+      },
+      "domain_filter": {
+        "mode": "param",
+        "field": "sites",
+        "max": 5
+      },
+      "response": {
+        "results": "$.search_results",
+        "title": "$.title",
+        "url": "$.url",
+        "content": [
+          "$.snippet",
+          {
+            "join": "$.chunks",
+            "item": "$.text",
+            "max_chars": 1500
+          }
+        ],
+        "page_age": "$.date"
+      }
+    }
+  }
+}

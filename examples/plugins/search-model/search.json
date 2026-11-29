@@ -1,0 +1,43 @@
+{
+  "searchApi": 1,
+  "params": [
+    {
+      "id": "key",
+      "type": "subscription",
+      "label": {
+        "zh": "交给哪条订阅（需支持服务端联网搜索）",
+        "zh-Hant": "交給哪個訂閱（需支援伺服器端聯網搜尋）",
+        "en": "Subscription to use (must support server-side web search)",
+        "ja": "使用するサブスクリプション（サーバー側 Web 検索に対応していること）"
+      }
+    },
+    {
+      "id": "model",
+      "type": "string",
+      "label": {
+        "zh": "模型",
+        "zh-Hant": "模型",
+        "en": "Model",
+        "ja": "モデル"
+      }
+    },
+    {
+      "id": "thinking",
+      "type": "bool",
+      "default": false,
+      "label": {
+        "zh": "保留思考（更慢、更费 token）",
+        "zh-Hant": "保留思考（較慢、較耗 token）",
+        "en": "Keep thinking (slower, more tokens)",
+        "ja": "思考を残す（遅くトークンも多い）"
+      }
+    }
+  ],
+  "backends": {
+    "model": {
+      "key": "key",
+      "model": "model",
+      "thinking": "thinking"
+    }
+  }
+}

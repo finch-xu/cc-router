@@ -22,6 +22,7 @@ pub mod request_timing;
 pub mod response_headers;
 pub mod retry;
 pub mod sanitize;
+pub mod search_fulfill;
 pub mod server;
 pub mod session_key;
 pub mod sse;

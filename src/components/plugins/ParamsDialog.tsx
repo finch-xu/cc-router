@@ -6,7 +6,8 @@ import { useT } from "@/i18n";
 import { errorText } from "@/lib/errorText";
 import { localized, type LocalizedText } from "@/plugins/manifest";
 import { runtime } from "@/runtime";
-import type { InstalledPlugin, NotifierDeliveryRecord, RuleParamDecl, RulesDryRunResult } from "@/types";
+import { useSubscriptions } from "@/hooks/useSubscriptions";
+import type { InstalledPlugin, NotifierDeliveryRecord, RuleParamDecl, RulesDryRunResult, SearchTestResult, SubscriptionDto } from "@/types";
 
 const VIRTUAL_MODEL_OPTIONS = [
   { value: "fable", label: "model-fable" },
@@ -15,6 +16,19 @@ const VIRTUAL_MODEL_OPTIONS = [
   { value: "haiku", label: "model-haiku" },
   { value: "fallback", label: "model-fallback" },
 ];
+
+/** 声明里的默认值 (订阅 / 密钥类参数没有默认值) */
+function declDefault(decl: RuleParamDecl): string | number | boolean | undefined {
+  return "default" in decl ? decl.default : undefined;
+}
+
+/** 订阅参数能选的订阅: Anthropic 透传 (api_key + 非 systemone), 且厂商在插件允许的范围内 */
+function subscriptionChoices(decl: Extract<RuleParamDecl, { type: "subscription" }>, subs: SubscriptionDto[]): SubscriptionDto[] {
+  const providers = decl.providers ?? [];
+  return subs.filter(
+    (s) => s.auth_type === "api_key" && s.endpoint_protocol !== "systemone" && (providers.length === 0 || providers.includes(s.provider_id)),
+  );
+}
 
 function initialDraft(plugin: InstalledPlugin | null): Record<string, string | boolean> {
   const out: Record<string, string | boolean> = {};
@@ -25,7 +39,7 @@ function initialDraft(plugin: InstalledPlugin | null): Record<string, string | b
       out[decl.id] = "";
       continue;
     }
-    const raw = plugin.params?.[decl.id] ?? decl.default;
+    const raw = plugin.params?.[decl.id] ?? declDefault(decl);
     if (decl.type === "bool") {
       out[decl.id] = typeof raw === "boolean" ? raw : false;
     } else if (raw !== undefined && raw !== null) {
@@ -97,6 +111,9 @@ export function ParamsDialog({
   const isDesktop = runtime.kind === "desktop";
   const isNotifier = plugin?.plugin_type === "notifier";
   const isRules = plugin?.plugin_type === "rules";
+  const isSearch = plugin?.plugin_type === "search";
+  const subscriptions = useSubscriptions();
+  const [searchTest, setSearchTest] = useState<SearchTestResult | null>(null);
   const secretsSet = new Set(plugin?.secret_params_set ?? []);
   const [draft, setDraft] = useState<Record<string, string | boolean>>({});
   const [clearedSecrets, setClearedSecrets] = useState<Record<string, boolean>>({});
@@ -117,6 +134,7 @@ export function ParamsDialog({
     setTestResult(null);
     setDryRunning(false);
     setDryRunResult(null);
+    setSearchTest(null);
     if (plugin && plugin.plugin_type === "notifier") {
       api.listNotifierDeliveries(plugin.id).then(setDeliveries).catch(() => setDeliveries([]));
     } else {
@@ -171,6 +189,26 @@ export function ParamsDialog({
     }
   }
 
+  async function saveAndTestSearch() {
+    if (!plugin || !isSearch || !isDesktop) return;
+    const built = buildPayload(decls, draft, clearedSecrets);
+    if (!built.ok) {
+      setError(t("plugins.params.invalidNumber", { field: built.field }));
+      return;
+    }
+    setTesting(true);
+    setError(null);
+    setSearchTest(null);
+    try {
+      await api.setPluginParams(plugin.id, built.data);
+      setSearchTest(await api.testSearchPlugin(plugin.id));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setTesting(false);
+    }
+  }
+
   async function runDryRun() {
     if (!plugin || !isRules) return;
     const built = buildPayload(decls, draft, clearedSecrets);
@@ -203,7 +241,9 @@ export function ParamsDialog({
           <>
             <DialogHeader>
               <DialogTitle>{t("plugins.params.title", { name: pluginName(plugin, locale) })}</DialogTitle>
-              <DialogDescription>{isNotifier ? t("plugins.params.notifierDesc") : t("plugins.params.desc")}</DialogDescription>
+              <DialogDescription>
+                {isNotifier ? t("plugins.params.notifierDesc") : isSearch ? t("plugins.params.searchDesc") : t("plugins.params.desc")}
+              </DialogDescription>
             </DialogHeader>
 
             {promptEnable && <div className="pg-alert warn">{t("plugins.params.requiredBeforeEnable")}</div>}
@@ -211,7 +251,8 @@ export function ParamsDialog({
             <div className="pg-params-form">
               {decls.map((decl) => {
                 const label = localized(decl.label, locale) || decl.id;
-                const required = decl.type === "secret" ? !decl.optional : !decl.optional && decl.default === undefined;
+                const required =
+                  decl.type === "secret" || decl.type === "subscription" ? !decl.optional : !decl.optional && declDefault(decl) === undefined;
                 const value = draft[decl.id];
                 if (decl.type === "bool") {
                   return (
@@ -257,10 +298,42 @@ export function ParamsDialog({
                         {required && <option value="">{t("plugins.params.choose")}</option>}
                         {decl.values.map((v) => (
                           <option key={v} value={v}>
-                            {v}
+                            {localized(decl.value_labels?.[v], locale) || v}
                           </option>
                         ))}
                       </select>
+                    ) : decl.type === "subscription" ? (
+                      (() => {
+                        const choices = subscriptionChoices(decl, subscriptions.data ?? []);
+                        const current = typeof value === "string" ? value : "";
+                        const missing = current !== "" && !choices.some((c) => c.id === current);
+                        return (
+                          <>
+                            <select
+                              id={`pg-param-${decl.id}`}
+                              className="input"
+                              value={current}
+                              onChange={(e) => setDraft((prev) => ({ ...prev, [decl.id]: e.target.value }))}
+                            >
+                              <option value="">{t("plugins.params.choose")}</option>
+                              {missing && <option value={current}>{t("plugins.params.subscriptionGone")}</option>}
+                              {choices.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.display_name}
+                                  {c.enabled ? "" : ` (${t("subscriptions.st.off")})`}
+                                </option>
+                              ))}
+                            </select>
+                            {choices.length === 0 && (
+                              <div className="pg-param-hint">
+                                {decl.providers?.length
+                                  ? t("plugins.params.noSubscriptionFor", { providers: decl.providers.join(", ") })
+                                  : t("plugins.params.noPassthroughSubscription")}
+                              </div>
+                            )}
+                          </>
+                        );
+                      })()
                     ) : decl.type === "secret" ? (
                       <div className="pg-secret-row">
                         <input
@@ -297,7 +370,7 @@ export function ParamsDialog({
                           step={decl.type === "number" ? "any" : undefined}
                           className="input"
                           value={typeof value === "string" ? value : ""}
-                          placeholder={decl.default !== undefined ? String(decl.default) : undefined}
+                          placeholder={declDefault(decl) !== undefined ? String(declDefault(decl)) : undefined}
                           onChange={(e) => setDraft((prev) => ({ ...prev, [decl.id]: e.target.value }))}
                         />
                         {decl.type === "base_url" && (
@@ -315,6 +388,23 @@ export function ParamsDialog({
                 {testResult.ok
                   ? t("plugins.notifier.testOk", { status: testResult.http_status ?? 200 })
                   : t("plugins.notifier.testFailed", { error: testResult.error ?? `HTTP ${testResult.http_status ?? "?"}` })}
+              </div>
+            )}
+
+            {searchTest && (
+              <div className={searchTest.ok ? "pg-alert info" : "pg-alert err"}>
+                {searchTest.ok
+                  ? t("plugins.search.testOk", { n: searchTest.results, s: (searchTest.latency_ms / 1000).toFixed(1) })
+                  : t("plugins.search.testFailed", { error: searchTest.error ?? "?" })}
+                {searchTest.samples.length > 0 && (
+                  <ul className="pg-issues">
+                    {searchTest.samples.map(([title, url]) => (
+                      <li key={url}>
+                        {title} <span className="mono">{url}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
             )}
 
@@ -386,6 +476,12 @@ export function ParamsDialog({
                 <button className="btn" type="button" onClick={() => void runDryRun()} disabled={busy || testing || dryRunning}>
                   {dryRunning && <Spinner />}
                   {t("plugins.dryRun.btn")}
+                </button>
+              )}
+              {isSearch && isDesktop && (
+                <button className="btn" type="button" onClick={() => void saveAndTestSearch()} disabled={busy || testing || dryRunning}>
+                  {testing && <Spinner />}
+                  {t("plugins.search.test")}
                 </button>
               )}
               {isNotifier && isDesktop && (

@@ -14,6 +14,7 @@ use cc_router_plugin_spec::notifier_plugin::{
 use cc_router_plugin_spec::plugin::{check_system, is_system_type, SystemPlugin};
 use cc_router_plugin_spec::rules_engine::{dry_run_plugin, Facts, LoadedRules, PartialBodyFacts};
 use cc_router_plugin_spec::rules_plugin::{check_param_value, resolve_params, ParamDecl, RulesPlugin};
+use cc_router_plugin_spec::search_plugin::{check_search_param_value, resolve_search_params, SearchParamDecl, SearchParamKind, SearchPlugin};
 use chrono::{Datelike, Local, TimeZone, Timelike, Utc};
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -69,6 +70,86 @@ fn read_notifier_plugin(app_data_dir: &Path, id: &str) -> AppResult<NotifierPlug
         (_, Some(SystemPlugin::Notifier(p))) => Ok(p),
         (res, _) => Err(AppError::BadRequest(format!("通知插件内容有 {} 处问题, 无法读取", res.issues.len().max(1)))),
     }
+}
+
+fn read_search_plugin(app_data_dir: &Path, id: &str) -> AppResult<SearchPlugin> {
+    let (core, entry) = store::read_entry(app_data_dir, id)?;
+    match check_system(&core.plugin_type, &core.id, &entry, &core.assets) {
+        (_, Some(SystemPlugin::Search(p))) => Ok(p),
+        (res, _) => Err(AppError::BadRequest(format!("联网搜索插件内容有 {} 处问题, 无法读取", res.issues.len().max(1)))),
+    }
+}
+
+/// 校验联网搜索插件参数更新: 拒绝未知参数与类型不符的值, `null` 清空; 订阅参数要指向现有订阅。
+pub(crate) async fn validate_search_params_update(
+    state: &AppState,
+    decls: &[SearchParamDecl],
+    incoming: &Map<String, Value>,
+    currently_enabled: bool,
+) -> AppResult<Map<String, Value>> {
+    let mut cleaned = Map::new();
+    for (k, v) in incoming {
+        let Some(decl) = decls.iter().find(|d| d.id == *k) else {
+            return Err(AppError::BadRequest(format!("未知参数: {k}")));
+        };
+        if v.is_null() {
+            continue;
+        }
+        if let Err(expect) = check_search_param_value(&decl.kind, v) {
+            return Err(AppError::BadRequest(format!("参数 {k} 格式不对: 应为 {expect}")));
+        }
+        if let SearchParamKind::Subscription { providers } = &decl.kind {
+            let id = v.as_str().and_then(|s| uuid::Uuid::parse_str(s).ok());
+            let rt = match id {
+                Some(id) => state.subscriptions.read().await.get(&id).cloned(),
+                None => None,
+            };
+            let Some(rt) = rt else {
+                return Err(AppError::BadRequest(format!("参数 {k}: 订阅不存在")));
+            };
+            let row = rt.read().await.row.clone();
+            if !providers.is_empty() && !providers.contains(&row.provider_id) {
+                return Err(AppError::BadRequest(format!("参数 {k}: 订阅「{}」的厂商不在插件允许的范围内", row.display_name)));
+            }
+        }
+        cleaned.insert(k.clone(), v.clone());
+    }
+    if currently_enabled {
+        resolve_search_params(decls, &cleaned).map_err(|issues| {
+            let names: Vec<&str> = issues.iter().map(|i| i.path.as_str()).collect();
+            AppError::BadRequest(format!("请先配置必填参数后再启用: {}", names.join(", ")))
+        })?;
+    }
+    Ok(cleaned)
+}
+
+/// 联网搜索插件启用前检查: 必填参数齐全, 且选的订阅现在就能用 (厂商、端点、域名都对得上)。
+async fn validate_search_enable(state: &AppState, rec: &InstalledPlugin, plugin: SearchPlugin, user: &Map<String, Value>) -> AppResult<()> {
+    let params = resolve_search_params(&plugin.params, user).map_err(|issues| {
+        let names: Vec<&str> = issues.iter().map(|i| i.path.as_str()).collect();
+        AppError::BadRequest(format!("请先配置必填参数后再启用: {}", names.join(", ")))
+    })?;
+    let loaded = crate::plugins::search::LoadedSearch {
+        plugin_id: rec.id.clone(),
+        version: rec.version.clone(),
+        name: Value::Null,
+        author: None,
+        enabled: true,
+        priority: 0,
+        plugin,
+        params: Some(params),
+    };
+    let rows = subscription_rows(state).await;
+    crate::proxy::search_fulfill::params_subscription_ok(&loaded, &rows).map_err(AppError::BadRequest)
+}
+
+async fn subscription_rows(state: &AppState) -> Vec<crate::subscription::model::SubscriptionRow> {
+    let map = state.subscriptions.read().await.clone();
+    let mut rows = Vec::with_capacity(map.len());
+    for rt in map.values() {
+        rows.push(rt.read().await.row.clone());
+    }
+    rows
 }
 
 fn read_system_caps(app_data_dir: &Path, id: &str) -> Option<Capabilities> {
@@ -211,6 +292,7 @@ pub(crate) fn redact_notifier_params(
 enum LoadedDecls {
     Rules(Vec<ParamDecl>),
     Notifier(Vec<NotifierParamDecl>),
+    Search(Vec<SearchParamDecl>),
 }
 
 #[tauri::command]
@@ -228,6 +310,10 @@ pub async fn list_plugins(state: State<'_, AppState>) -> AppResult<Vec<Installed
             } else if rec.plugin_type == "notifier" {
                 if let Ok(p) = read_notifier_plugin(&dir, &rec.id) {
                     decls.insert(rec.id.clone(), LoadedDecls::Notifier(p.params));
+                }
+            } else if rec.plugin_type == "search" {
+                if let Ok(p) = read_search_plugin(&dir, &rec.id) {
+                    decls.insert(rec.id.clone(), LoadedDecls::Search(p.params));
                 }
             }
         }
@@ -272,6 +358,22 @@ pub async fn list_plugins(state: State<'_, AppState>) -> AppResult<Vec<Installed
                         param_decls,
                         missing_params,
                         secret_params_set,
+                    }
+                }
+                Some(LoadedDecls::Search(decls)) => {
+                    let missing_params = match resolve_search_params(decls, &raw_params) {
+                        Ok(_) => Vec::new(),
+                        Err(issues) => issues.into_iter().map(|i| i.path).collect(),
+                    };
+                    let param_decls = decls.iter().filter_map(|d| serde_json::to_value(d).ok()).collect();
+                    InstalledPluginView {
+                        record,
+                        enabled,
+                        priority,
+                        params: raw_params,
+                        param_decls,
+                        missing_params,
+                        secret_params_set: Vec::new(),
                     }
                 }
                 None => {
@@ -336,6 +438,13 @@ pub async fn enable_plugin(state: State<'_, AppState>, id: String) -> AppResult<
         let configs = config::load_all(&state.db).await?;
         let user = configs.get(&id).map(|c| config::parse_params(&c.params)).unwrap_or_default();
         validate_notifier_enable(&plugin.params, &user)?;
+    } else if rec.plugin_type == "search" {
+        let dir = paths::app_data_dir(&state.app_handle)?;
+        let id_owned = id.clone();
+        let plugin = blocking(move || read_search_plugin(&dir, &id_owned)).await?;
+        let configs = config::load_all(&state.db).await?;
+        let user = configs.get(&id).map(|c| config::parse_params(&c.params)).unwrap_or_default();
+        validate_search_enable(&state, &rec, plugin, &user).await?;
     }
     config::set_enabled(&state.db, &id, true).await?;
     after_change(&state).await;
@@ -374,6 +483,15 @@ pub async fn set_plugin_params(
             let existing = configs.get(&id).map(|c| config::parse_params(&c.params)).unwrap_or_default();
             validate_notifier_params_update(&plugin.params, &existing, &params, enabled)?
         }
+        "search" => {
+            let id_owned = id.clone();
+            let plugin = blocking(move || read_search_plugin(&dir, &id_owned)).await?;
+            let cleaned = validate_search_params_update(&state, &plugin.params, &params, enabled).await?;
+            if enabled {
+                validate_search_enable(&state, &rec, plugin, &cleaned).await?;
+            }
+            cleaned
+        }
         _ => return Err(AppError::BadRequest("这类插件没有可设置的参数".into())),
     };
     config::set_params(&state.db, &id, &rec.plugin_type, &cleaned).await?;
@@ -406,6 +524,160 @@ pub async fn test_notifier_plugin(state: State<'_, AppState>, id: String) -> App
     let delivery = crate::notify::send_to_plugin(&state.http_client, &loaded, "test", &ctx).await;
     state.notify.record_delivery(&id, delivery.clone());
     Ok(delivery)
+}
+
+/// 联网搜索插件在「自定义虚拟模型」列表里的一张卡 (spec 2026-11-28 §4.1c)。
+#[derive(Debug, Serialize)]
+pub struct PluginVirtualModelDto {
+    /// `model-<插件 id>`
+    pub name: String,
+    pub plugin_id: String,
+    /// 清单里的 `name` (字符串或分语言对象, 由界面本地化)
+    pub plugin_name: Value,
+    pub version: String,
+    pub author: Option<String>,
+    pub enabled: bool,
+    /// 已启用且参数齐全, 正在接管搜索请求的那个 (同时启用多个时只有优先级最高的为 true)
+    pub active: bool,
+    /// `api` / `model`
+    pub backend: &'static str,
+    pub key_subscription_id: Option<String>,
+    pub model: Option<String>,
+    pub thinking: Option<bool>,
+    pub count: Option<u64>,
+    /// 缺少的必填参数 id
+    pub missing_params: Vec<String>,
+    /// 订阅不可用之类的问题 (中文, 直接显示)
+    pub problem: Option<String>,
+    /// 用户已有同名自定义虚拟模型
+    pub name_conflict: bool,
+}
+
+/// 列出联网搜索插件提供的虚拟模型 (只读, 网页界面可用)。
+#[tauri::command]
+pub async fn list_plugin_virtual_models(state: State<'_, AppState>) -> AppResult<Vec<PluginVirtualModelDto>> {
+    use cc_router_plugin_spec::search_plugin::{BackendKind, BodySource};
+    let registry = state.search();
+    let active_id = registry.active().map(|p| p.plugin_id.clone());
+    let rows = subscription_rows(&state).await;
+    let custom_names: Vec<String> = state
+        .virtual_models
+        .read()
+        .await
+        .keys()
+        .filter(|n| n.is_custom())
+        .map(|n| n.as_str().to_string())
+        .collect();
+    let configs = config::load_all(&state.db).await?;
+    let mut out = Vec::new();
+    for p in registry.all() {
+        let backend = p.backend();
+        let user = configs.get(&p.plugin_id).map(|c| config::parse_params(&c.params)).unwrap_or_default();
+        let missing_params = match resolve_search_params(&p.plugin.params, &user) {
+            Ok(_) => Vec::new(),
+            Err(issues) => issues.into_iter().map(|i| i.path).collect(),
+        };
+        let problem = if missing_params.is_empty() {
+            crate::proxy::search_fulfill::params_subscription_ok(p, &rows).err()
+        } else {
+            None
+        };
+        let count = p.plugin.api.as_ref().filter(|_| backend == BackendKind::Api).and_then(|api| {
+            api.body.iter().find_map(|(_, f)| match &f.source {
+                BodySource::Param(id) => p.params.as_ref()?.get(id)?.as_u64(),
+                _ => None,
+            })
+        });
+        let (model, thinking) = match (&p.plugin.model, backend) {
+            (Some(m), BackendKind::Model) => (
+                p.param_str(&m.model).map(str::to_string),
+                m.thinking.as_ref().and_then(|t| p.params.as_ref()?.get(t)?.as_bool()),
+            ),
+            _ => (None, None),
+        };
+        out.push(PluginVirtualModelDto {
+            name: p.vm_name(),
+            plugin_id: p.plugin_id.clone(),
+            plugin_name: p.name.clone(),
+            version: p.version.clone(),
+            author: p.author.clone(),
+            enabled: p.enabled,
+            active: active_id.as_deref() == Some(p.plugin_id.as_str()),
+            backend: backend.as_str(),
+            key_subscription_id: p.param_str(p.plugin.key_param()).map(str::to_string),
+            model,
+            thinking,
+            count,
+            missing_params,
+            problem,
+            name_conflict: custom_names.contains(&p.vm_name()),
+        });
+    }
+    Ok(out)
+}
+
+/// 用已保存的参数实际搜一次 (固定搜索词), 返回结果数、耗时与前三条样本。会发起出站请求, 只能在桌面窗口调用。
+/// 搜索 API 做法即使插件未启用也能测; 模型搜索做法要走完整 pipeline, 需先启用。
+#[tauri::command]
+pub async fn test_search_plugin(
+    state: State<'_, AppState>,
+    id: String,
+) -> AppResult<crate::proxy::search_fulfill::SearchTestResult> {
+    use crate::proxy::search_fulfill::{self as sf, SearchTestResult};
+    use cc_router_plugin_spec::search_plugin::BackendKind;
+    let registry = state.search();
+    let plugin = registry
+        .all()
+        .iter()
+        .find(|p| p.plugin_id == id)
+        .cloned()
+        .ok_or_else(|| AppError::BadRequest(format!("没有安装联网搜索插件 {id}")))?;
+    if plugin.params.is_none() {
+        return Err(AppError::BadRequest("请先配置必填参数".into()));
+    }
+    let body = sf::test_request("Rust programming language latest stable release");
+    let shape = sf::search_shape(crate::proxy::client_fingerprint::RequestEntryKind::Messages, &body)
+        .ok_or_else(|| AppError::internal("test request shape"))?;
+    let ctx = crate::proxy::client_fingerprint::ClientContext {
+        trace_id: Some(uuid::Uuid::new_v4().to_string()),
+        ..Default::default()
+    };
+    let backend = plugin.backend();
+    let start = std::time::Instant::now();
+    let resp = match backend {
+        BackendKind::Api => sf::fulfill_api(&state, &plugin, &shape, &body, &plugin.vm_name(), false, &ctx).await,
+        BackendKind::Model => {
+            if !plugin.is_active() {
+                return Err(AppError::BadRequest("模型搜索要先启用插件再测试".into()));
+            }
+            crate::proxy::pipeline::dispatch(&state, &plugin.vm_name(), body, axum::http::HeaderMap::new(), false, &ctx).await?
+        }
+    };
+    let status = resp.status();
+    let bytes = axum::body::to_bytes(resp.into_body(), 8 * 1024 * 1024)
+        .await
+        .map_err(|e| AppError::internal(e.to_string()))?;
+    let json: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    let (results, error, samples) = sf::summarize_response(&json);
+    let text_error = json
+        .get("content")
+        .and_then(Value::as_array)
+        .and_then(|blocks| blocks.iter().rev().find_map(|b| b.get("text").and_then(Value::as_str)))
+        .filter(|t| t.starts_with("Web search failed: "))
+        .map(|t| t.trim_start_matches("Web search failed: ").to_string());
+    let error = if status.is_success() {
+        text_error.or(error)
+    } else {
+        Some(json.pointer("/error/message").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| format!("HTTP {}", status.as_u16())))
+    };
+    Ok(SearchTestResult {
+        ok: error.is_none(),
+        backend: backend.as_str(),
+        results,
+        latency_ms: start.elapsed().as_millis() as u64,
+        error,
+        samples,
+    })
 }
 
 /// 查一个通知插件最近的发送记录 (内存最近 20 条, 不含请求体)。网页界面可读。
@@ -732,13 +1004,13 @@ pub async fn install_staged_plugin(
     let (rec, disable_check) = blocking(move || {
         let before: HashMap<String, Capabilities> = store::list(&dir)?
             .into_iter()
-            .filter(|p| matches!(p.plugin_type.as_str(), "rules" | "notifier"))
+            .filter(|p| matches!(p.plugin_type.as_str(), "rules" | "notifier" | "search"))
             .filter_map(|p| read_system_caps(&dir, &p.id).map(|c| (p.id, c)))
             .collect();
         let rec = store::install(&dir, &staging_id, community_sha256.as_deref())?;
         // 启用中的规则 / 通知插件更新后若能力扩大 (新增动作 / 钩子 / 域名 / 事件 / 字段),
         // 自动停用要求用户重新启用 (设计 §3.3 / §7.2)
-        let expanded = if matches!(rec.plugin_type.as_str(), "rules" | "notifier") {
+        let expanded = if matches!(rec.plugin_type.as_str(), "rules" | "notifier" | "search") {
             match (before.get(&rec.id), read_system_caps(&dir, &rec.id)) {
                 (Some(old), Some(new)) => CapabilityDiff::between(old, &new).expands(),
                 _ => false,
@@ -749,18 +1021,20 @@ pub async fn install_staged_plugin(
         let new_decls = match rec.plugin_type.as_str() {
             "rules" => read_rules_plugin(&dir, &rec.id).ok().map(|p| LoadedDecls::Rules(p.params)),
             "notifier" => read_notifier_plugin(&dir, &rec.id).ok().map(|p| LoadedDecls::Notifier(p.params)),
+            "search" => read_search_plugin(&dir, &rec.id).ok().map(|p| LoadedDecls::Search(p.params)),
             _ => None,
         };
         Ok((rec, (expanded, new_decls)))
     })
     .await?;
-    if matches!(rec.plugin_type.as_str(), "rules" | "notifier") {
+    if matches!(rec.plugin_type.as_str(), "rules" | "notifier" | "search") {
         let configs = config::load_all(&state.db).await?;
         if config::is_enabled(&configs, &rec.id, &rec.plugin_type) {
             let user = configs.get(&rec.id).map(|c| config::parse_params(&c.params)).unwrap_or_default();
             let params_broken = match disable_check.1.as_ref() {
                 Some(LoadedDecls::Rules(decls)) => resolve_params(decls, &user).is_err(),
                 Some(LoadedDecls::Notifier(decls)) => resolve_notifier_params(decls, &user).is_err(),
+                Some(LoadedDecls::Search(decls)) => resolve_search_params(decls, &user).is_err(),
                 None => false,
             };
             if disable_check.0 || params_broken {
