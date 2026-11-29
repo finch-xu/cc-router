@@ -138,8 +138,33 @@ pub struct ExportVirtualModel {
     pub mode: RoutingMode,
     #[serde(default)]
     pub subscription_ids: Vec<Uuid>,
+    /// 旧形状: 每个订阅一个上游模型。7.3 起仍然写 (按订阅去重、取第一条), 给旧版本导入用。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub upstream_models: BTreeMap<Uuid, String>,
+    /// 自定义模型的完整目标列表 (按位置; 同一订阅可出现多次, issue #80)。非空时导入以它为准,
+    /// 忽略上面两个旧字段; 旧版本不认识它, 会退回旧字段。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub targets: Vec<ExportRouteTarget>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportRouteTarget {
+    pub subscription_id: Uuid,
+    pub upstream_model_id: String,
+}
+
+impl ExportVirtualModel {
+    /// 自定义模型的目标列表 (订阅, 上游模型), 按位置。新字段优先, 否则由旧字段还原。
+    pub fn custom_targets(&self) -> Vec<(Uuid, Option<&str>)> {
+        if !self.targets.is_empty() {
+            return self.targets.iter()
+                .map(|t| (t.subscription_id, Some(t.upstream_model_id.as_str())))
+                .collect();
+        }
+        self.subscription_ids.iter()
+            .map(|id| (*id, self.upstream_models.get(id).map(String::as_str)))
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

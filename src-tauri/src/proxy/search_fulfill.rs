@@ -187,7 +187,7 @@ pub async fn model_route(state: &AppState, plugin: &LoadedSearch, body: &mut Val
         name,
         mode: RoutingMode::Sequential,
         subscription_ids: vec![row.id],
-        upstream_models: std::iter::once((row.id, model.to_string())).collect(),
+        upstream_models: vec![Some(model.to_string())],
         last_used_index: 0,
     })
 }

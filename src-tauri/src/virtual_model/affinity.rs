@@ -1,4 +1,6 @@
-//! In-memory session → subscription affinity for `RoutingMode::Sticky`.
+//! In-memory session → route target (subscription + upstream model) affinity for
+//! `RoutingMode::Sticky`. A custom model may bind one subscription several times with different
+//! upstream models, so the pin names the target, not just the subscription.
 //! Not persisted (same trade-off as `VirtualModelConfig::last_used_index`): a restart
 //! costs each live session one cold cache, which is acceptable.
 //!
@@ -8,17 +10,15 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use uuid::Uuid;
-
-use crate::virtual_model::model::VirtualModelName;
+use crate::virtual_model::model::{RouteTarget, VirtualModelName};
 
 pub const IDLE_TTL: Duration = Duration::from_secs(60 * 60);
 pub const MAX_ENTRIES: usize = 10_000;
 const SWEEP_EVERY: Duration = Duration::from_secs(5 * 60);
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Pin {
-    sub_id: Uuid,
+    target: RouteTarget,
     last_seen: Instant,
 }
 
@@ -33,7 +33,7 @@ impl AffinityTable {
         self.map.retain(|(name, _), _| name != vm);
     }
 
-    pub fn get(&mut self, vm: VirtualModelName, key: &str, now: Instant) -> Option<Uuid> {
+    pub fn get(&mut self, vm: VirtualModelName, key: &str, now: Instant) -> Option<RouteTarget> {
         let k = (vm, key.to_string());
         let pin = self.map.get_mut(&k)?;
         if now.saturating_duration_since(pin.last_seen) > IDLE_TTL {
@@ -41,10 +41,10 @@ impl AffinityTable {
             return None;
         }
         pin.last_seen = now;
-        Some(pin.sub_id)
+        Some(pin.target.clone())
     }
 
-    pub fn pin(&mut self, vm: VirtualModelName, key: &str, sub_id: Uuid, now: Instant) {
+    pub fn pin(&mut self, vm: VirtualModelName, key: &str, target: RouteTarget, now: Instant) {
         if self.last_sweep.map_or(true, |t| now.saturating_duration_since(t) >= SWEEP_EVERY) {
             self.sweep(now);
         }
@@ -54,7 +54,7 @@ impl AffinityTable {
                 self.map.remove(&oldest);
             }
         }
-        self.map.insert(k, Pin { sub_id, last_seen: now });
+        self.map.insert(k, Pin { target, last_seen: now });
     }
 
     pub fn sweep(&mut self, now: Instant) {
@@ -75,6 +75,11 @@ impl AffinityTable {
 mod tests {
     use super::*;
     use std::time::Duration;
+    use uuid::Uuid;
+
+    fn tg(id: Uuid) -> RouteTarget {
+        RouteTarget { subscription_id: id, upstream_model: None }
+    }
 
     #[test]
     fn pin_get_and_idle_expiry() {
@@ -82,8 +87,8 @@ mod tests {
         let t0 = Instant::now();
         let s = Uuid::new_v4();
         assert_eq!(t.get(VirtualModelName::Sonnet, "k", t0), None);
-        t.pin(VirtualModelName::Sonnet, "k", s, t0);
-        assert_eq!(t.get(VirtualModelName::Sonnet, "k", t0 + Duration::from_secs(1)), Some(s));
+        t.pin(VirtualModelName::Sonnet, "k", tg(s), t0);
+        assert_eq!(t.get(VirtualModelName::Sonnet, "k", t0 + Duration::from_secs(1)), Some(tg(s)));
         // 不同 vm 隔离
         assert_eq!(t.get(VirtualModelName::Opus, "k", t0), None);
         // 命中刷新: 59min 时命中, 再过 59min 仍在
@@ -99,9 +104,9 @@ mod tests {
         let mut t = AffinityTable::default();
         let t0 = Instant::now();
         let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
-        t.pin(VirtualModelName::Haiku, "k", a, t0);
-        t.pin(VirtualModelName::Haiku, "k", b, t0);
-        assert_eq!(t.get(VirtualModelName::Haiku, "k", t0), Some(b));
+        t.pin(VirtualModelName::Haiku, "k", tg(a), t0);
+        t.pin(VirtualModelName::Haiku, "k", tg(b), t0);
+        assert_eq!(t.get(VirtualModelName::Haiku, "k", t0), Some(tg(b)));
         assert_eq!(t.len(), 1);
     }
 
@@ -110,10 +115,10 @@ mod tests {
         let mut t = AffinityTable::default();
         let t0 = Instant::now();
         for i in 0..MAX_ENTRIES {
-            t.pin(VirtualModelName::Sonnet, &format!("k{i}"), Uuid::new_v4(), t0 + Duration::from_millis(i as u64));
+            t.pin(VirtualModelName::Sonnet, &format!("k{i}"), tg(Uuid::new_v4()), t0 + Duration::from_millis(i as u64));
         }
         assert_eq!(t.len(), MAX_ENTRIES);
-        t.pin(VirtualModelName::Sonnet, "new", Uuid::new_v4(), t0 + Duration::from_secs(60));
+        t.pin(VirtualModelName::Sonnet, "new", tg(Uuid::new_v4()), t0 + Duration::from_secs(60));
         assert_eq!(t.len(), MAX_ENTRIES);
         assert_eq!(t.get(VirtualModelName::Sonnet, "k0", t0 + Duration::from_secs(61)), None, "最旧的 k0 被淘汰");
         assert!(t.get(VirtualModelName::Sonnet, "new", t0 + Duration::from_secs(61)).is_some());
@@ -123,8 +128,8 @@ mod tests {
     fn sweep_removes_only_expired() {
         let mut t = AffinityTable::default();
         let t0 = Instant::now();
-        t.pin(VirtualModelName::Sonnet, "old", Uuid::new_v4(), t0);
-        t.pin(VirtualModelName::Sonnet, "fresh", Uuid::new_v4(), t0 + IDLE_TTL);
+        t.pin(VirtualModelName::Sonnet, "old", tg(Uuid::new_v4()), t0);
+        t.pin(VirtualModelName::Sonnet, "fresh", tg(Uuid::new_v4()), t0 + IDLE_TTL);
         t.sweep(t0 + IDLE_TTL + Duration::from_secs(1));
         assert_eq!(t.len(), 1);
         assert!(t.get(VirtualModelName::Sonnet, "fresh", t0 + IDLE_TTL + Duration::from_secs(1)).is_some());

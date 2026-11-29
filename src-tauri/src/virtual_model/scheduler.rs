@@ -12,13 +12,32 @@ use uuid::Uuid;
 
 use crate::subscription::model::{SubscriptionRow, SubscriptionRuntime};
 use crate::subscription::schedule::WallClock;
-use crate::virtual_model::model::{RoutingMode, VirtualModelConfig, VirtualModelName};
+use crate::virtual_model::model::{RouteTarget, RoutingMode, VirtualModelConfig, VirtualModelName};
 
 pub struct ScheduleOrder {
     pub candidate_ids: Vec<Uuid>,
+    /// 与 `candidate_ids` 一一对应的目标位置 (`VirtualModelConfig` 里的下标)。自定义模型里
+    /// 同一订阅可出现多次, 取上游模型必须按位置 ([`VirtualModelConfig::upstream_at`])。
+    pub positions: Vec<usize>,
     /// 本次调度选中的索引（用于更新 last_used_index）。None = 不前进索引：所有订阅都不可用,
     /// 或 sticky 命中已钉住的订阅。
     pub chosen_index: Option<usize>,
+}
+
+impl ScheduleOrder {
+    fn empty() -> Self {
+        Self { candidate_ids: vec![], positions: vec![], chosen_index: None }
+    }
+
+    fn push(&mut self, vm: &VirtualModelConfig, idx: usize) {
+        self.candidate_ids.push(vm.subscription_ids[idx]);
+        self.positions.push(idx);
+    }
+
+    /// (位置, 订阅 id) 按尝试顺序。
+    pub fn candidates(&self) -> impl Iterator<Item = (usize, Uuid)> + '_ {
+        self.positions.iter().copied().zip(self.candidate_ids.iter().copied())
+    }
 }
 
 /// Whether the subscription serves this virtual model's slot at `clock`. Fallback / jev have no
@@ -47,43 +66,43 @@ pub async fn build_candidate_order(
     all_subs: &HashMap<Uuid, Arc<RwLock<SubscriptionRuntime>>>,
     now: DateTime<Utc>,
     clock: WallClock,
-    pinned: Option<Uuid>,
+    pinned: Option<&RouteTarget>,
 ) -> ScheduleOrder {
     let n = vm.subscription_ids.len();
     if n == 0 {
-        return ScheduleOrder {
-            candidate_ids: vec![],
-            chosen_index: None,
-        };
+        return ScheduleOrder::empty();
     }
 
-    // Sticky: 钉住的订阅在本 vm 里且可调度 → 排首, 其余按轮询序兜底, 不前进索引.
+    // 每个订阅只读一次运行时: 同一订阅占多个位置时状态必然一致。
+    let mut ok_by_sub: HashMap<Uuid, bool> = HashMap::new();
+    for sub_id in &vm.subscription_ids {
+        if ok_by_sub.contains_key(sub_id) {
+            continue;
+        }
+        let ok = match all_subs.get(sub_id) {
+            Some(rt) => schedulable(&*rt.read().await, &vm.name, now, clock),
+            None => false,
+        };
+        ok_by_sub.insert(*sub_id, ok);
+    }
+    let ok_at = |idx: usize| ok_by_sub.get(&vm.subscription_ids[idx]).copied().unwrap_or(false);
+
+    // Sticky: 钉住的目标在本 vm 里且可调度 → 排首, 其余按轮询序兜底, 不前进索引.
     if vm.mode == RoutingMode::Sticky {
-        if let Some(pin) = pinned {
-            let pin_ok = match all_subs.get(&pin) {
-                Some(rt) if vm.subscription_ids.contains(&pin) => {
-                    schedulable(&*rt.read().await, &vm.name, now, clock)
+        let pin_idx = pinned.and_then(|pin| {
+            (0..n).find(|&i| vm.target_at(i).as_ref() == Some(pin))
+        });
+        if let Some(pin_idx) = pin_idx.filter(|&i| ok_at(i)) {
+            let start = (vm.last_used_index + 1) % n;
+            let mut order = ScheduleOrder::empty();
+            order.push(vm, pin_idx);
+            for i in 0..n {
+                let idx = (start + i) % n;
+                if idx != pin_idx && ok_at(idx) {
+                    order.push(vm, idx);
                 }
-                _ => false,
-            };
-            if pin_ok {
-                let start = (vm.last_used_index + 1) % n;
-                let mut candidate_ids = vec![pin];
-                for i in 0..n {
-                    let sub_id = vm.subscription_ids[(start + i) % n];
-                    if sub_id == pin {
-                        continue;
-                    }
-                    let Some(rt) = all_subs.get(&sub_id) else { continue };
-                    if schedulable(&*rt.read().await, &vm.name, now, clock) {
-                        candidate_ids.push(sub_id);
-                    }
-                }
-                return ScheduleOrder {
-                    candidate_ids,
-                    chosen_index: None,
-                };
             }
+            return order;
         }
     }
 
@@ -96,25 +115,16 @@ pub async fn build_candidate_order(
         }
     };
 
-    let mut candidate_ids = Vec::with_capacity(n);
-    let mut chosen_index: Option<usize> = None;
-
-    for &idx in &scan_order {
-        let sub_id = vm.subscription_ids[idx];
-        let Some(rt) = all_subs.get(&sub_id) else { continue };
-        let guard = rt.read().await;
-        if schedulable(&guard, &vm.name, now, clock) {
-            if chosen_index.is_none() {
-                chosen_index = Some(idx);
+    let mut order = ScheduleOrder::empty();
+    for idx in scan_order {
+        if ok_at(idx) {
+            if order.chosen_index.is_none() {
+                order.chosen_index = Some(idx);
             }
-            candidate_ids.push(sub_id);
+            order.push(vm, idx);
         }
     }
-
-    ScheduleOrder {
-        candidate_ids,
-        chosen_index,
-    }
+    order
 }
 
 #[cfg(test)]
@@ -123,6 +133,10 @@ mod tests {
     use crate::subscription::model::{SubscriptionRow, SubscriptionState};
     use crate::subscription::schedule::ScheduleRule;
     use crate::virtual_model::model::VirtualModelName;
+
+    fn pin(id: Uuid) -> RouteTarget {
+        RouteTarget { subscription_id: id, upstream_model: None }
+    }
 
     /// Wednesday 12:00 local.
     fn noon() -> WallClock {
@@ -246,7 +260,7 @@ mod tests {
             upstream_models: Default::default(),
             last_used_index: 0,
         };
-        let order = build_candidate_order(&vm, &map, Utc::now(), noon(), Some(ids[2])).await;
+        let order = build_candidate_order(&vm, &map, Utc::now(), noon(), Some(&pin(ids[2]))).await;
         assert_eq!(order.candidate_ids[0], ids[2]);
         assert_eq!(order.candidate_ids.len(), 3);
         assert_eq!(order.chosen_index, None, "钉住命中不前进轮询索引");
@@ -273,14 +287,14 @@ mod tests {
             last_used_index: 0,
         };
         // 钉住的 ids[2] 不可调度 → 轮询: start=1
-        let order = build_candidate_order(&vm, &map, Utc::now(), noon(), Some(ids[2])).await;
+        let order = build_candidate_order(&vm, &map, Utc::now(), noon(), Some(&pin(ids[2]))).await;
         assert_eq!(order.chosen_index, Some(1));
         assert_eq!(order.candidate_ids, vec![ids[1], ids[0]]);
         // 未钉 → 同上
         let order = build_candidate_order(&vm, &map, Utc::now(), noon(), None).await;
         assert_eq!(order.chosen_index, Some(1));
         // 钉的 id 不属于本 vm → 同上
-        let order = build_candidate_order(&vm, &map, Utc::now(), noon(), Some(Uuid::new_v4())).await;
+        let order = build_candidate_order(&vm, &map, Utc::now(), noon(), Some(&pin(Uuid::new_v4()))).await;
         assert_eq!(order.chosen_index, Some(1));
     }
 
@@ -295,7 +309,7 @@ mod tests {
             upstream_models: Default::default(),
             last_used_index: 0,
         };
-        let o = build_candidate_order(&seq, &map, Utc::now(), noon(), Some(ids[2])).await;
+        let o = build_candidate_order(&seq, &map, Utc::now(), noon(), Some(&pin(ids[2]))).await;
         assert_eq!(o.candidate_ids[0], ids[0]);
         assert_eq!(o.chosen_index, Some(0));
         let rr = VirtualModelConfig {
@@ -305,7 +319,7 @@ mod tests {
             upstream_models: Default::default(),
             last_used_index: 0,
         };
-        let o = build_candidate_order(&rr, &map, Utc::now(), noon(), Some(ids[2])).await;
+        let o = build_candidate_order(&rr, &map, Utc::now(), noon(), Some(&pin(ids[2]))).await;
         assert_eq!(o.candidate_ids[0], ids[1]);
         assert_eq!(o.chosen_index, Some(1));
     }
@@ -378,14 +392,14 @@ mod tests {
             upstream_models: Default::default(),
             last_used_index: 0,
         };
-        let o = build_candidate_order(&vm, &map, Utc::now(), noon(), Some(ids[0])).await;
+        let o = build_candidate_order(&vm, &map, Utc::now(), noon(), Some(&pin(ids[0]))).await;
         assert_ne!(o.candidate_ids.first(), Some(&ids[0]));
         assert!(!o.candidate_ids.contains(&ids[0]));
         // falls back to round robin from start = 1 and advances the index
         assert_eq!(o.chosen_index, Some(1));
         assert_eq!(o.candidate_ids, vec![ids[1], ids[2]]);
         // inside the window the pin holds again
-        let o = build_candidate_order(&vm, &map, Utc::now(), evening(), Some(ids[0])).await;
+        let o = build_candidate_order(&vm, &map, Utc::now(), evening(), Some(&pin(ids[0]))).await;
         assert_eq!(o.candidate_ids.first(), Some(&ids[0]));
         assert_eq!(o.chosen_index, None);
     }
@@ -407,5 +421,67 @@ mod tests {
             let o = build_candidate_order(&vm, &map, Utc::now(), noon(), None).await;
             assert_eq!(o.candidate_ids, ids, "{name:?} must not be filtered by the sonnet slot");
         }
+    }
+
+    fn repeated(mode: RoutingMode, ids: &[Uuid]) -> VirtualModelConfig {
+        // a/x, b/y, a/z: subscription a appears twice with different upstream models
+        VirtualModelConfig {
+            name: VirtualModelName::custom("model-mix").unwrap(),
+            mode,
+            subscription_ids: vec![ids[0], ids[1], ids[0]],
+            upstream_models: vec![Some("x".into()), Some("y".into()), Some("z".into())],
+            last_used_index: 0,
+        }
+    }
+
+    /// Issue #80: one subscription bound twice is two candidates with their own positions.
+    #[tokio::test]
+    async fn repeated_subscription_yields_one_candidate_per_position() {
+        let (map, ids) = insert_all(vec![
+            make_rt(true, SubscriptionState::Healthy),
+            make_rt(true, SubscriptionState::Healthy),
+        ]);
+        let vm = repeated(RoutingMode::Sequential, &ids);
+        let o = build_candidate_order(&vm, &map, Utc::now(), noon(), None).await;
+        assert_eq!(o.positions, vec![0, 1, 2]);
+        assert_eq!(o.candidate_ids, vec![ids[0], ids[1], ids[0]]);
+        let models: Vec<_> = o.positions.iter().map(|&i| vm.upstream_at(i)).collect();
+        assert_eq!(models, vec![Some("x"), Some("y"), Some("z")]);
+
+        let mut rr = repeated(RoutingMode::RoundRobin, &ids);
+        rr.last_used_index = 1;
+        let o = build_candidate_order(&rr, &map, Utc::now(), noon(), None).await;
+        assert_eq!(o.chosen_index, Some(2), "round robin steps onto the second binding of a");
+        assert_eq!(o.positions, vec![2, 0, 1]);
+    }
+
+    #[tokio::test]
+    async fn repeated_subscription_unavailable_drops_every_position() {
+        let (map, ids) = insert_all(vec![
+            make_rt(true, SubscriptionState::RateLimited),
+            make_rt(true, SubscriptionState::Healthy),
+        ]);
+        let vm = repeated(RoutingMode::Sequential, &ids);
+        let o = build_candidate_order(&vm, &map, Utc::now(), noon(), None).await;
+        assert_eq!(o.positions, vec![1]);
+    }
+
+    /// The sticky pin names (subscription, model), so it lands on the right one of the two bindings.
+    #[tokio::test]
+    async fn sticky_pin_distinguishes_bindings_of_one_subscription() {
+        let (map, ids) = insert_all(vec![
+            make_rt(true, SubscriptionState::Healthy),
+            make_rt(true, SubscriptionState::Healthy),
+        ]);
+        let vm = repeated(RoutingMode::Sticky, &ids);
+        let target = RouteTarget { subscription_id: ids[0], upstream_model: Some("z".into()) };
+        let o = build_candidate_order(&vm, &map, Utc::now(), noon(), Some(&target)).await;
+        assert_eq!(o.positions[0], 2);
+        assert_eq!(o.chosen_index, None);
+        assert_eq!(o.positions.len(), 3);
+        // a pin whose model is no longer bound misses and falls back to round robin
+        let stale = RouteTarget { subscription_id: ids[0], upstream_model: Some("gone".into()) };
+        let o = build_candidate_order(&vm, &map, Utc::now(), noon(), Some(&stale)).await;
+        assert_eq!(o.chosen_index, Some(1));
     }
 }

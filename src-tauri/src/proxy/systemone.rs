@@ -44,6 +44,7 @@ use crate::proxy::upstream;
 use crate::state::AppState;
 use crate::virtual_model::scheduler::build_candidate_order;
 use crate::virtual_model::RoutingMode;
+use crate::virtual_model::model::RouteTarget;
 
 /// 一次出站请求的全部内容, 由订阅快照 + 客户端 body 纯函数算出 (探测复用同一个函数)。
 #[derive(Debug, Clone)]
@@ -373,7 +374,7 @@ impl AttemptSink for LiveSink<'_> {
             if self.mode == RoutingMode::Sticky {
                 if let Some(key) = self.ctx.session_key.as_deref() {
                     let mut t = self.state.session_affinity.lock().unwrap_or_else(|e| e.into_inner());
-                    t.pin(VirtualModelName::Jev, key, c.sub_id, Instant::now());
+                    t.pin(VirtualModelName::Jev, key, RouteTarget { subscription_id: c.sub_id, upstream_model: None }, Instant::now());
                 }
             }
             info!(sub_id = %c.sub_id, display_name = %c.display_name, real_model = %c.outbound.real_model, url = %c.outbound.url, "forwarding systemone request");
@@ -467,7 +468,7 @@ pub async fn dispatch(state: &AppState, raw_body: Bytes, client_model: String, c
         Utc::now(),
         // jev has no four-slot mapping, so the wall clock never filters here.
         WallClock::now(),
-        pinned,
+        pinned.as_ref(),
     )
     .await;
     drop(subs_map);
@@ -524,7 +525,7 @@ pub async fn dispatch(state: &AppState, raw_body: Bytes, client_model: String, c
             let subs_map = state.subscriptions.read().await;
             let mut summary = Vec::new();
             let now = Utc::now();
-            for sub_id in &vm_config.subscription_ids {
+            for sub_id in &vm_config.unique_subscription_ids() {
                 if let Some(rt) = subs_map.get(sub_id) {
                     let g = rt.read().await;
                     let exceeded = g.row.token_quotas.first_exceeded(&g.quota_usage, now).map(|p| p.label_zh());

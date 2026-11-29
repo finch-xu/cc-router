@@ -137,15 +137,15 @@ pub async fn handle(state: &AppState, client_headers: HeaderMap, body: Bytes) ->
     let subs = state.subscriptions.read().await.clone();
     let order = build_candidate_order(&vm_config, &subs, Utc::now(), clock, None).await;
 
-    for sub_id in order.candidate_ids {
+    for (position, sub_id) in order.candidates() {
         let Some(rt) = subs.get(&sub_id) else { continue };
         let (target, row) = {
             let g = rt.read().await;
             (target_for(&g.row, vm.clone(), clock), g.row.clone())
         };
         let Some(mut target) = target else { continue };
-        if let Some(upstream) = vm_config.upstream_models.get(&sub_id) {
-            target.model = Some(upstream.clone());
+        if let Some(upstream) = vm_config.upstream_at(position) {
+            target.model = Some(upstream.to_owned());
         }
         if let Some(m) = &target.model {
             parsed["model"] = Value::String(m.clone());

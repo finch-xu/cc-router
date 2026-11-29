@@ -353,21 +353,23 @@ pub fn plan(
                 continue;
             }
             let mut subscription_ids = Vec::new();
-            let mut upstream_models = HashMap::new();
-            for id in &vm.subscription_ids {
-                let eligible = new_ids.contains(id)
-                    && protocol_of.get(id).is_some_and(|(protocol, _)| vm.name.accepts(*protocol));
-                let upstream = vm.upstream_models.get(id).map(|model| model.trim())
+            let mut upstream_models = Vec::new();
+            let mut seen = HashSet::new();
+            for (id, upstream) in vm.custom_targets() {
+                let eligible = new_ids.contains(&id)
+                    && protocol_of.get(&id).is_some_and(|(protocol, _)| vm.name.accepts(*protocol));
+                let upstream = upstream.map(str::trim)
                     .filter(|model| !model.is_empty() && model.chars().count() <= 160);
                 if let (true, Some(upstream)) = (eligible, upstream) {
-                    if upstream_models.insert(*id, upstream.to_owned()).is_none() {
-                        subscription_ids.push(*id);
+                    if seen.insert((id, upstream.to_owned())) {
+                        subscription_ids.push(id);
+                        upstream_models.push(Some(upstream.to_owned()));
                     }
                 } else {
                     report.skipped_bindings.push(InvalidEntry {
                         name: vm.name.as_str().to_owned(),
                         reason: format!("Unavailable or invalid target subscription {id}"),
-                        custom_binding_issue: Some(CustomBindingIssue::InvalidTarget(*id)),
+                        custom_binding_issue: Some(CustomBindingIssue::InvalidTarget(id)),
                     });
                 }
             }
@@ -502,7 +504,7 @@ mod tests {
             name: name.clone(),
             mode: RoutingMode::Sticky,
             subscription_ids: vec![sub.id],
-            upstream_models: std::collections::BTreeMap::from([(sub.id, "hy4".to_owned())]),
+            upstream_models: vec![Some("hy4".to_owned())],
         };
         let exported = build_export(&f.rows, &[snapshot], None, "6.7.0", Utc::now()).unwrap();
         assert_eq!(exported.version, 2);
@@ -514,12 +516,46 @@ mod tests {
         crate::db::run_migrations(&pool).await.unwrap();
         apply(&pool, &import).await.unwrap();
         let routes = crate::virtual_model::store::load_all(&pool).await.unwrap();
-        assert_eq!(routes[&name].upstream_models[&sub.id], "hy4");
+        assert_eq!(routes[&name].upstream_at(0), Some("hy4"));
 
         let mut local = empty_local();
         local.bindings.insert(name, vec![]);
         assert_eq!(preview(&file, &local).custom_model_conflicts, vec!["model-hy4"]);
         assert!(plan(&file, None, &local, Utc::now()).custom_routes.is_empty());
+    }
+
+    /// Issue #80: a subscription bound twice survives export → import with both models in order,
+    /// and the legacy fields an older app reads stay one-per-subscription.
+    #[tokio::test]
+    async fn repeated_subscription_backup_roundtrip() {
+        let f = fixture(false);
+        let (a, b) = (&f.rows[0], &f.rows[1]);
+        let name = VirtualModelName::custom("model-mix").unwrap();
+        let snapshot = VirtualModelSnapshot {
+            name: name.clone(),
+            mode: RoutingMode::RoundRobin,
+            subscription_ids: vec![a.id, b.id, a.id],
+            upstream_models: vec![Some("ds-flash".into()), Some("hy4".into()), Some("glm-flash".into())],
+        };
+        let exported = build_export(&f.rows, &[snapshot], None, "7.3.0", Utc::now()).unwrap();
+        let vm = exported.virtual_models.iter().find(|v| v.name == name).unwrap();
+        assert_eq!(vm.targets.len(), 3);
+        assert_eq!(vm.subscription_ids, vec![a.id, b.id], "legacy ids are deduplicated");
+        assert_eq!(vm.upstream_models[&a.id], "ds-flash", "legacy map keeps the first model");
+
+        let file = crate::backup::format::parse_file(&serde_json::to_string(&exported).unwrap()).unwrap();
+        let import = plan(&file, None, &empty_local(), Utc::now());
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1)
+            .connect("sqlite::memory:").await.unwrap();
+        crate::db::run_migrations(&pool).await.unwrap();
+        apply(&pool, &import).await.unwrap();
+        let routes = crate::virtual_model::store::load_all(&pool).await.unwrap();
+        let route = &routes[&name];
+        assert_eq!(route.subscription_ids, vec![a.id, b.id, a.id]);
+        assert_eq!(
+            (0..3).map(|i| route.upstream_at(i)).collect::<Vec<_>>(),
+            vec![Some("ds-flash"), Some("hy4"), Some("glm-flash")],
+        );
     }
 
     #[test]
@@ -1046,6 +1082,7 @@ mod tests {
             mode: RoutingMode::Sequential,
             subscription_ids: vec![chat_id, jev_id],
             upstream_models: Default::default(),
+            targets: Vec::new(),
         });
         let plan = plan(&f.file, Some(&resolved(&f)), &empty_local(), Utc::now());
 
