@@ -79,7 +79,7 @@ async fn snapshot_vms(state: &AppState) -> Vec<VirtualModelSnapshot> {
     let guard = state.virtual_models.read().await;
     guard
         .values()
-        .map(|c| VirtualModelSnapshot { name: c.name.clone(), mode: c.mode, subscription_ids: c.subscription_ids.clone(), upstream_models: c.upstream_models.clone().into_iter().collect() })
+        .map(|c| VirtualModelSnapshot { name: c.name.clone(), mode: c.mode, subscription_ids: c.subscription_ids.clone(), upstream_models: c.upstream_models.clone() })
         .collect()
 }
 

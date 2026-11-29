@@ -148,6 +148,7 @@
 .cvm-add:hover:not(:disabled) { border-color: var(--accent); color: var(--accent-ink); }
 .cvm-add:disabled { opacity: 0.5; cursor: default; }
 .cvm-err { color: var(--err); margin: 14px 0 0; }
+.cvm-trow .field-hint.cvm-row-err { color: var(--err); }
 .cvm-ed-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 
 .cvm-preview { position: sticky; top: 16px; padding: 18px; min-width: 0; }

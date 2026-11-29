@@ -307,7 +307,8 @@ async fn collect_references(state: &AppState) -> std::collections::HashMap<Uuid,
     let mut out: std::collections::HashMap<Uuid, Vec<String>> = std::collections::HashMap::new();
     let vms = state.virtual_models.read().await;
     for vm in vms.values() {
-        for sub_id in &vm.subscription_ids {
+        // 自定义模型里同一订阅可绑多次, 引用方只列一次。
+        for sub_id in &vm.unique_subscription_ids() {
             out.entry(*sub_id)
                 .or_default()
                 .push(vm.name.as_str().to_string());
@@ -809,8 +810,7 @@ pub async fn delete_subscription(state: State<'_, AppState>, id: String) -> AppR
     {
         let mut vms = state.virtual_models.write().await;
         for vm in vms.values_mut() {
-            vm.subscription_ids.retain(|x| *x != id);
-            vm.upstream_models.remove(&id);
+            vm.remove_subscription(&id);
         }
     }
     state.chatgpt_oauth.forget(id).await;

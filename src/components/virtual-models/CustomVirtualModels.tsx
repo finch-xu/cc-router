@@ -259,7 +259,7 @@ function ModelCard({ model, byId, stats, onCopy, onEdit, onDelete }: {
       {total > 0 && (
         <ol className="cvm-chain">
           {model.targets.map((target, index) => (
-            <Hop key={target.subscription_id} vm={model.name} index={index} mode={model.mode}
+            <Hop key={index} vm={model.name} index={index} mode={model.mode}
               target={target} sub={byId.get(target.subscription_id)} kind={kinds[index]} now={now} />
           ))}
         </ol>
@@ -463,8 +463,10 @@ function ModelEditor({ model, subscriptions, knownNames, onClose, onSaved }: {
   const usedNames: readonly string[] = [...VM_ORDER, ...knownNames];
   const duplicate = !model && usedNames.includes(name);
   const nameValid = NAME_RE.test(name);
+  // 同一订阅可以出现多次 (各配不同的上游模型), 但 (订阅, 模型) 不能重复。
+  const repeated = repeatedTargetKeys(targets);
   const targetsReady = targets.every((target) => target.subscription_id && target.upstream_model_id.trim()) &&
-    new Set(targets.map((target) => target.subscription_id)).size === targets.length;
+    repeated.size === 0;
   const ready = nameValid && !duplicate && targetsReady;
   const save = useMutation({
     mutationFn: (input: CustomVirtualModelInput) => model
@@ -543,14 +545,14 @@ function ModelEditor({ model, subscriptions, knownNames, onClose, onSaved }: {
                 <ol className="cvm-targets">
                   {targets.map((target, index) => (
                     <TargetRow key={target.key} index={index} target={target} subscriptions={subscriptions}
-                      targets={targets} disabled={busy} canRemove={targets.length > 1}
+                      repeated={repeated.has(target.key)} disabled={busy} canRemove={targets.length > 1}
                       onChange={(patch) => update(target.key, patch)}
                       onRemove={() => setTargets((current) => current.filter((row) => row.key !== target.key))} />
                   ))}
                 </ol>
               </SortableContext>
             </DndContext>
-            <button type="button" className="cvm-add" disabled={busy || targets.length >= subscriptions.length}
+            <button type="button" className="cvm-add" disabled={busy || subscriptions.length === 0}
               onClick={() => setTargets((current) => [...current, draftOf()])}>
               <Plus size={15} aria-hidden />{t("customModels.addTarget")}
             </button>
@@ -615,11 +617,25 @@ function Preview({ name, mode, targets, subscriptions }: {
   );
 }
 
-function TargetRow({ index, target, subscriptions, targets, disabled, canRemove, onChange, onRemove }: {
+/** 与前面某一行 (订阅, 上游模型) 完全相同的行的 key; 第一次出现的那行不算。 */
+function repeatedTargetKeys(targets: Draft[]): Set<string> {
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const target of targets) {
+    const model = target.upstream_model_id.trim();
+    if (!target.subscription_id || !model) continue;
+    const id = `${target.subscription_id}\n${model}`;
+    if (seen.has(id)) repeated.add(target.key);
+    seen.add(id);
+  }
+  return repeated;
+}
+
+function TargetRow({ index, target, subscriptions, repeated, disabled, canRemove, onChange, onRemove }: {
   index: number;
   target: Draft;
   subscriptions: SubscriptionDto[];
-  targets: Draft[];
+  repeated: boolean;
   disabled: boolean;
   canRemove: boolean;
   onChange: (patch: Partial<CustomVirtualModelTarget>) => void;
@@ -652,8 +668,7 @@ function TargetRow({ index, target, subscriptions, targets, disabled, canRemove,
         </SelectTrigger>
         <SelectContent>
           {subscriptions.map((item) => (
-            <SelectItem key={item.id} value={item.id}
-              disabled={item.id !== target.subscription_id && targets.some((row) => row.subscription_id === item.id)}>
+            <SelectItem key={item.id} value={item.id}>
               {item.display_name}
             </SelectItem>
           ))}
@@ -674,6 +689,7 @@ function TargetRow({ index, target, subscriptions, targets, disabled, canRemove,
         {(discovery.isError || discovery.data?.kind === "manual_fallback") && (
           <p className="field-hint" role="status">{t("customModels.discoveryFallback")}</p>
         )}
+        {repeated && <p className="field-hint cvm-row-err" role="alert">{t("customModels.repeatedTarget")}</p>}
       </div>
       <span className="acts">
         {sub?.model_discovery.enabled && (

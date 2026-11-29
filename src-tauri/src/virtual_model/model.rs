@@ -200,12 +200,67 @@ pub struct VirtualModelConfig {
     pub name: VirtualModelName,
     pub mode: RoutingMode,
     pub subscription_ids: Vec<Uuid>,
-    pub upstream_models: std::collections::HashMap<Uuid, String>,
+    /// 按位置与 `subscription_ids` 对齐的上游模型 (只有自定义模型有; 内置模型为空 Vec)。
+    /// 自定义模型里同一订阅可以出现多次、各配不同的上游模型 (issue #80), 所以按位置存,
+    /// 不能按订阅 id 存。越界 = 没有覆盖, 读一律走 [`Self::upstream_at`]。
+    pub upstream_models: Vec<Option<String>>,
     /// 轮询模式专用，不持久化（§7.1）
     pub last_used_index: usize,
 }
 
+/// 一条路由目标的身份: 订阅 + 该位置的上游模型覆盖。sticky 钉的就是它而不是位置下标,
+/// 用户调整目标顺序后已钉住的会话仍落在同一个 (订阅, 模型) 上。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RouteTarget {
+    pub subscription_id: Uuid,
+    pub upstream_model: Option<String>,
+}
+
 impl VirtualModelConfig {
+    /// 第 `index` 个目标的上游模型覆盖。
+    pub fn upstream_at(&self, index: usize) -> Option<&str> {
+        self.upstream_models.get(index).and_then(|m| m.as_deref())
+    }
+
+    /// 第 `index` 个目标的身份。
+    pub fn target_at(&self, index: usize) -> Option<RouteTarget> {
+        let subscription_id = *self.subscription_ids.get(index)?;
+        Some(RouteTarget { subscription_id, upstream_model: self.upstream_at(index).map(str::to_owned) })
+    }
+
+    /// 该订阅第一次出现的位置上的上游模型覆盖。
+    pub fn first_upstream_for(&self, id: &Uuid) -> Option<&str> {
+        let index = self.subscription_ids.iter().position(|x| x == id)?;
+        self.upstream_at(index)
+    }
+
+    /// 解绑一个订阅的全部位置, `upstream_models` 随之保持按位置对齐。
+    pub fn remove_subscription(&mut self, id: &Uuid) {
+        let mut models = std::mem::take(&mut self.upstream_models).into_iter();
+        let mut kept_models = Vec::new();
+        self.subscription_ids.retain(|x| {
+            let model = models.next().flatten();
+            let keep = x != id;
+            if keep {
+                kept_models.push(model);
+            }
+            keep
+        });
+        // 内置模型没有覆盖, 保持空 Vec 而不是一串 None。
+        if kept_models.iter().any(Option::is_some) {
+            self.upstream_models = kept_models;
+        }
+        if self.last_used_index >= self.subscription_ids.len() {
+            self.last_used_index = 0;
+        }
+    }
+
+    /// 去重后的订阅 id (保持首次出现的顺序), 给 503 摘要这类「每个订阅说一次」的地方用。
+    pub fn unique_subscription_ids(&self) -> Vec<Uuid> {
+        let mut seen = std::collections::HashSet::new();
+        self.subscription_ids.iter().copied().filter(|id| seen.insert(*id)).collect()
+    }
+
     pub fn resolve<'a>(
         configs: &'a std::collections::HashMap<VirtualModelName, Self>,
         requested: &str,
@@ -221,6 +276,34 @@ impl VirtualModelConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remove_subscription_keeps_models_aligned() {
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut vm = VirtualModelConfig {
+            name: VirtualModelName::custom("model-mix").unwrap(),
+            mode: RoutingMode::RoundRobin,
+            subscription_ids: vec![a, b, a],
+            upstream_models: vec![Some("x".into()), Some("y".into()), Some("z".into())],
+            last_used_index: 2,
+        };
+        assert_eq!(vm.first_upstream_for(&a), Some("x"));
+        vm.remove_subscription(&a);
+        assert_eq!(vm.subscription_ids, vec![b]);
+        assert_eq!(vm.upstream_at(0), Some("y"));
+        assert_eq!(vm.last_used_index, 0);
+
+        let mut builtin = VirtualModelConfig {
+            name: VirtualModelName::Opus,
+            mode: RoutingMode::Sequential,
+            subscription_ids: vec![a, b],
+            upstream_models: Vec::new(),
+            last_used_index: 0,
+        };
+        builtin.remove_subscription(&a);
+        assert_eq!(builtin.subscription_ids, vec![b]);
+        assert!(builtin.upstream_models.is_empty());
+    }
 
     #[test]
     fn four_slot_is_none_for_fallback_and_jev() {

@@ -519,9 +519,9 @@ pub async fn pick_bound_test_model_at(
     }
     let routes = state.virtual_models.read().await;
     routes.values()
-        .filter_map(|route| route.upstream_models.get(&row.id).map(|model| (route.name.as_str(), model)))
+        .filter_map(|route| route.first_upstream_for(&row.id).map(|model| (route.name.as_str(), model)))
         .min_by_key(|(name, _)| *name)
-        .map(|(_, model)| (model.clone(), None))
+        .map(|(_, model)| (model.to_owned(), None))
         .or(baseline)
 }
 

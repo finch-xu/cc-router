@@ -54,6 +54,7 @@ use crate::state::AppState;
 use crate::subscription::model::{SubscriptionRow, SubscriptionRuntime};
 use crate::subscription::schedule::WallClock;
 use crate::subscription::state_machine;
+use crate::virtual_model::model::RouteTarget;
 use crate::virtual_model::scheduler::{build_candidate_order, provides_slot_at};
 use crate::virtual_model::{RoutingMode, VirtualModelName};
 
@@ -321,7 +322,7 @@ pub async fn dispatch(
     }
 
     let now_instant = Instant::now();
-    let pinned: Option<Uuid> = match (vm_config.mode, ctx.session_key.as_deref()) {
+    let pinned: Option<RouteTarget> = match (vm_config.mode, ctx.session_key.as_deref()) {
         (RoutingMode::Sticky, Some(key)) => {
             let mut t = state
                 .session_affinity
@@ -335,14 +336,14 @@ pub async fn dispatch(
     // 503 摘要都用它, 否则跨整点 / 半点的一瞬会出现「调度认为可用、改写时却没有模型」。
     let clock = WallClock::now();
     let subs_map = state.subscriptions.read().await.clone();
-    let order = build_candidate_order(&vm_config, &subs_map, Utc::now(), clock, pinned).await;
+    let order = build_candidate_order(&vm_config, &subs_map, Utc::now(), clock, pinned.as_ref()).await;
     drop(subs_map);
 
     if order.candidate_ids.is_empty() {
         let subs_map = state.subscriptions.read().await;
         let mut summary = Vec::new();
         let now = Utc::now();
-        for sub_id in &vm_config.subscription_ids {
+        for sub_id in &vm_config.unique_subscription_ids() {
             if let Some(rt) = subs_map.get(sub_id) {
                 let g = rt.read().await;
                 let reason = unavailable_reason(&g, vm_name.clone(), now, clock);
@@ -390,13 +391,22 @@ pub async fn dispatch(
     // 每次真正发请求前清空, 所以只代表「最后一次尝试」。
     let mut last_upstream_error: Option<response_headers::UpstreamError> = None;
 
-    for sub_id in order.candidate_ids {
+    // 本次请求已经真正发过请求的订阅。自定义模型里同一订阅可以绑多次 (不同上游模型, issue #80):
+    // 前一次尝试若让它进入 429 / 401 / 冷却, 同一请求里不再拿它的另一个模型去撞;
+    // 只是 5xx / 400 这类不改变可调度性的失败, 照常换它的下一个模型试。
+    let mut attempted: Vec<Uuid> = Vec::new();
+
+    for (position, sub_id) in order.candidates().collect::<Vec<_>>() {
         let attempt_id = Uuid::new_v4();
         let rt = {
             let subs_map = state.subscriptions.read().await;
             subs_map.get(&sub_id).cloned()
         };
         let Some(rt) = rt else { continue };
+        if attempted.contains(&sub_id) && !rt.read().await.is_dispatchable(Utc::now()) {
+            info!(%sub_id, position, "repeated subscription became unavailable earlier in this request; skipped");
+            continue;
+        }
 
         // 运行时守卫: systemone 订阅不进对话路径 (写入 / 导入已拦, 这里兜历史数据)。
         {
@@ -450,7 +460,7 @@ pub async fn dispatch(
             } else {
                 None
             };
-            let real_model = match vm_config.upstream_models.get(&sub_id).cloned().or(slot_model) {
+            let real_model = match vm_config.upstream_at(position).map(str::to_owned).or(slot_model) {
                 Some(m) => m,
                 None => fallback_override
                     .clone()
@@ -508,9 +518,12 @@ pub async fn dispatch(
                     .session_affinity
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
-                t.pin(vm_name.clone(), key, sub_id, Instant::now());
+                let target = vm_config.target_at(position)
+                    .unwrap_or(RouteTarget { subscription_id: sub_id, upstream_model: None });
+                t.pin(vm_name.clone(), key, target, Instant::now());
             }
         }
+        attempted.push(sub_id);
         last_upstream_error = None;
         // Per-attempt timing includes auth/HTTP header wait, not previous retries.
         let start = Instant::now();
@@ -2009,7 +2022,7 @@ pub async fn dispatch(
     let mut summary = Vec::new();
     let mut cooldowns_ms: Vec<i64> = Vec::new();
     let now = Utc::now();
-    for sub_id in &vm_config.subscription_ids {
+    for sub_id in &vm_config.unique_subscription_ids() {
         if let Some(rt) = subs_map.get(sub_id) {
             let g = rt.read().await;
             if let Some(until) = g.cooldown_until {

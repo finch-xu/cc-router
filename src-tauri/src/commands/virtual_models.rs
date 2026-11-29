@@ -117,10 +117,10 @@ pub async fn list_custom_virtual_models(state: State<'_, AppState>) -> AppResult
             name: model.name.as_str().to_owned(),
             input: CustomVirtualModelInput {
                 mode: model.mode,
-                targets: model.subscription_ids.iter().filter_map(|id| {
-                    model.upstream_models.get(id).map(|upstream| CustomTarget {
+                targets: model.subscription_ids.iter().enumerate().filter_map(|(i, id)| {
+                    model.upstream_at(i).map(|upstream| CustomTarget {
                         subscription_id: *id,
-                        upstream_model_id: upstream.clone(),
+                        upstream_model_id: upstream.to_owned(),
                     })
                 }).collect(),
             },
@@ -166,7 +166,9 @@ async fn save_custom_model(
     let _edit = state.route_edits.lock().await;
     let subscriptions = state.subscriptions.read().await;
     let mut ids = Vec::with_capacity(input.targets.len());
-    let mut upstream_models = std::collections::HashMap::new();
+    let mut upstream_models = Vec::with_capacity(input.targets.len());
+    // 同一订阅可以出现多次 (各配不同上游模型, issue #80), 但同一个 (订阅, 模型) 只能一次。
+    let mut seen = std::collections::HashSet::new();
     for target in input.targets {
         let id = target.subscription_id;
         let sub = subscriptions.get(&id)
@@ -179,10 +181,13 @@ async fn save_custom_model(
         if upstream.is_empty() || upstream.chars().count() > 160 {
             return Err(AppError::BadRequest("Enter an upstream model ID of 1–160 characters".into()));
         }
-        if upstream_models.insert(id, upstream.to_owned()).is_some() {
-            return Err(AppError::BadRequest("A subscription may appear only once per route".into()));
+        if !seen.insert((id, upstream.to_owned())) {
+            return Err(AppError::BadRequest(
+                "The same subscription and upstream model may appear only once per route".into(),
+            ));
         }
         ids.push(id);
+        upstream_models.push(Some(upstream.to_owned()));
     }
     drop(subscriptions);
 

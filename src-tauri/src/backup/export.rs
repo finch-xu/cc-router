@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use super::crypto::{seal, validate_password, KdfCost};
 use super::format::{
-    header_field, subscription_to_export, ExportFile, ExportVirtualModel, SecretBind, SecretItem,
+    header_field, subscription_to_export, ExportFile, ExportRouteTarget, ExportVirtualModel, SecretBind, SecretItem,
     SecretRefs, SecretsPlain, FIELD_API_KEY, FORMAT, VERSION,
 };
 use crate::error::AppResult;
@@ -19,7 +19,36 @@ pub struct VirtualModelSnapshot {
     pub name: VirtualModelName,
     pub mode: RoutingMode,
     pub subscription_ids: Vec<Uuid>,
-    pub upstream_models: BTreeMap<Uuid, String>,
+    /// 按位置与 `subscription_ids` 对齐 (见 `VirtualModelConfig::upstream_models`)。
+    pub upstream_models: Vec<Option<String>>,
+}
+
+/// 运行时快照 → 文件里的一条虚拟模型。自定义模型写完整 `targets`, 另按订阅去重写旧字段给旧版本。
+fn export_vm(v: &VirtualModelSnapshot) -> ExportVirtualModel {
+    if !v.name.is_custom() {
+        return ExportVirtualModel {
+            name: v.name.clone(),
+            mode: v.mode,
+            subscription_ids: v.subscription_ids.clone(),
+            upstream_models: BTreeMap::new(),
+            targets: Vec::new(),
+        };
+    }
+    let targets: Vec<ExportRouteTarget> = v.subscription_ids.iter().enumerate()
+        .filter_map(|(i, id)| {
+            let model = v.upstream_models.get(i)?.as_ref()?;
+            Some(ExportRouteTarget { subscription_id: *id, upstream_model_id: model.clone() })
+        })
+        .collect();
+    let mut legacy_ids = Vec::new();
+    let mut legacy_models = BTreeMap::new();
+    for t in &targets {
+        if !legacy_models.contains_key(&t.subscription_id) {
+            legacy_models.insert(t.subscription_id, t.upstream_model_id.clone());
+            legacy_ids.push(t.subscription_id);
+        }
+    }
+    ExportVirtualModel { name: v.name.clone(), mode: v.mode, subscription_ids: legacy_ids, upstream_models: legacy_models, targets }
 }
 
 pub struct SecretOptions<'a> {
@@ -83,8 +112,8 @@ pub fn build_export(
         .into_iter()
         .chain(custom_names)
         .map(|name| match by_name.get(&name) {
-            Some(v) => ExportVirtualModel { name, mode: v.mode, subscription_ids: v.subscription_ids.clone(), upstream_models: v.upstream_models.clone() },
-            None => ExportVirtualModel { name, mode: RoutingMode::Sequential, subscription_ids: Vec::new(), upstream_models: BTreeMap::new() },
+            Some(v) => export_vm(v),
+            None => ExportVirtualModel { name, mode: RoutingMode::Sequential, subscription_ids: Vec::new(), upstream_models: BTreeMap::new(), targets: Vec::new() },
         })
         .filter(|vm: &ExportVirtualModel| !(vm.name.is_jev() && vm.subscription_ids.is_empty()))
         .collect();
@@ -132,7 +161,7 @@ mod tests {
             name: VirtualModelName::Opus,
             mode: RoutingMode::Sticky,
             subscription_ids: vec![rows[1].id, rows[0].id],
-            upstream_models: BTreeMap::new(),
+            upstream_models: Vec::new(),
         }]
     }
 
@@ -144,7 +173,7 @@ mod tests {
             name: VirtualModelName::Jev,
             mode: RoutingMode::Sequential,
             subscription_ids: vec![r[0].id],
-            upstream_models: BTreeMap::new(),
+            upstream_models: Vec::new(),
         });
         let file = build_export(&r, &v, None, "6.1.0", Utc::now()).unwrap();
         assert_eq!(file.virtual_models.len(), 6);
