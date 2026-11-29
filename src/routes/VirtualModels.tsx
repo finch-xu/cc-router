@@ -1,6 +1,8 @@
 import { CustomVirtualModels } from "@/components/virtual-models/CustomVirtualModels";
 import { useMemo, useState } from "react";
-import { Check, Search } from "lucide-react";
+import { useSearchParams } from "react-router";
+import { Check, Layers, Search, SlidersHorizontal } from "lucide-react";
+import "@/components/virtual-models/custom-models.css";
 import {
   Dialog,
   DialogContent,
@@ -16,7 +18,7 @@ import { VmRouteMap } from "@/components/schedule/VmRouteMap";
 import { buildRouteMap, pageModelColors, type RouteMapData } from "@/components/schedule/routeMap";
 import { useHostClock } from "@/hooks/useHostClock";
 import { useSubscriptions } from "@/hooks/useSubscriptions";
-import { useVirtualModels, useUpdateVirtualModel } from "@/hooks/useVirtualModels";
+import { useCustomVirtualModels, useVirtualModels, useUpdateVirtualModel } from "@/hooks/useVirtualModels";
 import { isAnthropicPassthrough } from "@/lib/authTypes";
 import type { ModelColor } from "@/lib/modelColor";
 import { hhmm, isNowSelection, type WallClock } from "@/lib/slotSchedule";
@@ -37,7 +39,16 @@ const MODES: RoutingMode[] = ["sequential", "round_robin", "sticky"];
 
 export function VirtualModelsPage() {
   const { t } = useT();
-  const [custom, setCustom] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const custom = params.get("tab") === "custom";
+  const setCustom = (next: boolean) =>
+    setParams((current) => {
+      const out = new URLSearchParams(current);
+      if (next) out.set("tab", "custom");
+      else out.delete("tab");
+      return out;
+    }, { replace: true });
+  const customModels = useCustomVirtualModels();
   const subs = useSubscriptions();
   const vms = useVirtualModels();
   const clock = useHostClock();
@@ -73,16 +84,22 @@ export function VirtualModelsPage() {
 
   return (
     <>
-      <div className="page-header">
+      <div className="page-header vm-page-head">
         <h1>{t("virtualModels.title")}</h1>
-        {!custom && <div className="subtitle">{t("virtualModels.subtitle")}</div>}
+        <div className="subtitle">{t(custom ? "customModels.subtitle" : "virtualModels.subtitle")}</div>
       </div>
 
-      <div className="radio-group mb-4 w-fit" role="group" aria-label={t("virtualModels.title")}>
-        <button type="button" className={!custom ? "on" : ""} aria-pressed={!custom}
-          onClick={() => setCustom(false)}>{t("customModels.builtIn")}</button>
-        <button type="button" className={custom ? "on" : ""} aria-pressed={custom}
-          onClick={() => setCustom(true)}>{t("customModels.custom")}</button>
+      <div className="vm-tabs-wrap">
+        <div className="vm-tabs" role="tablist" aria-label={t("virtualModels.title")}>
+          <button type="button" role="tab" aria-selected={!custom} onClick={() => setCustom(false)}>
+            <Layers size={17} aria-hidden />{t("virtualModels.tab.builtIn")}
+            <span className="n">{orderedVms.length || VM_ORDER.length}</span>
+          </button>
+          <button type="button" role="tab" aria-selected={custom} onClick={() => setCustom(true)}>
+            <SlidersHorizontal size={17} aria-hidden />{t("virtualModels.tab.custom")}
+            {customModels.data && <span className="n">{customModels.data.length}</span>}
+          </button>
+        </div>
       </div>
 
       {custom ? <CustomVirtualModels subscriptions={subs.data ?? []} /> : <>
