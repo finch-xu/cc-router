@@ -81,6 +81,16 @@ pub fn validate(p: &Provider) -> SpecResult<()> {
         }
     }
 
+    // 2c. server tools: only passthrough upstreams receive them; no duplicates
+    if !p.server_tools.is_empty() && p.auth.auth_type != AuthType::ApiKey {
+        return fail("server_tools 只允许出现在 auth.type = api_key 的 provider 下 (翻译类上游会丢弃服务端工具)".into());
+    }
+    for (i, t) in p.server_tools.iter().enumerate() {
+        if p.server_tools[..i].contains(t) {
+            return fail(format!("server_tools 重复声明 {t:?}"));
+        }
+    }
+
     // 3. every declared param is used by at least one endpoint
     for param in &p.url_params {
         if !p.endpoints.iter().any(|e| p.params_used(e).contains(&param.id)) {
@@ -88,4 +98,32 @@ pub fn validate(p: &Provider) -> SpecResult<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::provider::model::ServerTool;
+    use crate::provider::parse_builtin;
+
+    fn yaml(auth: &str, tools: &str) -> String {
+        format!(
+            "id: t\ndisplay_name: T\ncompatibility: untested\nendpoints:\n  - id: e\n    label: E\n    base_url: \"https://x.example.com/anthropic\"\n    messages_path: /v1/messages\nauth:\n  type: {auth}\n  header_name: Authorization\n  header_format: bearer\n{tools}"
+        )
+    }
+
+    #[test]
+    fn server_tools_parse_and_default_empty() {
+        let p = parse_builtin(&yaml("api_key", "server_tools: [web_search]\n")).unwrap();
+        assert!(p.supports_server_tool(ServerTool::WebSearch));
+        let p = parse_builtin(&yaml("api_key", "")).unwrap();
+        assert!(p.server_tools.is_empty());
+    }
+
+    #[test]
+    fn server_tools_reject_unknown_duplicate_and_translated() {
+        let err = |auth: &str, tools: &str| parse_builtin(&yaml(auth, tools)).unwrap_err().to_string();
+        assert!(err("api_key", "server_tools: [web_fetch]\n").contains("web_fetch"));
+        assert!(err("api_key", "server_tools: [web_search, web_search]\n").contains("重复"));
+        assert!(err("openai_responses_api_key", "server_tools: [web_search]\n").contains("api_key"));
+    }
 }

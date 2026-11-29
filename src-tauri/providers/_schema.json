@@ -29,6 +29,12 @@
     "compatibility": { "enum": ["verified", "partial", "untested"] },
     "compatibility_notes": { "anyOf": [{ "$ref": "#/definitions/localizedText" }, { "type": "null" }] },
     "category": { "enum": ["first_party", "second_party", "aggregator"] },
+    "server_tools": {
+      "description": "上游原生执行的 Anthropic 服务端工具 (只允许 auth.type = api_key)",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "enum": ["web_search"] }
+    },
     "url_params": {
       "type": "array",
       "items": {

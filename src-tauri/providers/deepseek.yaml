@@ -12,6 +12,12 @@ docs_url: "https://api-docs.deepseek.com/zh-cn/guides/anthropic_api"
 api_key_url: "https://platform.deepseek.com/api_keys"
 
 compatibility: verified
+compatibility_notes:
+  zh: "原生支持 Claude Code 联网搜索（服务端执行，不另收搜索费）；搜索的 allowed_domains / blocked_domains 会被忽略。"
+  zh-Hant: "原生支援 Claude Code 聯網搜尋（伺服器端執行，不另收搜尋費）；搜尋的 allowed_domains / blocked_domains 會被忽略。"
+  en: "Natively runs Claude Code web search (server-side, no separate search fee); allowed_domains / blocked_domains are ignored."
+  ja: "Claude Code の Web 検索をネイティブに実行します（サーバー側で実行、検索料金は別途かかりません）。allowed_domains / blocked_domains は無視されます。"
+server_tools: [web_search]
 
 endpoints:
   - id: anthropic_endpoint

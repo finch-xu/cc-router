@@ -12,6 +12,7 @@ docs_url: "https://docs.anthropic.com"
 api_key_url: "https://console.anthropic.com/settings/keys"
 
 compatibility: untested
+server_tools: [web_search]
 
 endpoints:
   - id: api_paygo
