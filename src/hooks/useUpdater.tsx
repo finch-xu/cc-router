@@ -55,9 +55,26 @@ export interface UpdaterState {
   dismiss: () => void;
 }
 
+interface UpdaterScheduleMeta {
+  statusRef: { current: UpdaterStatus };
+  lastCheckedAtRef: { current: number };
+}
+
 const UpdaterContext = createContext<UpdaterState | null>(null);
+const UpdaterScheduleContext = createContext<UpdaterScheduleMeta | null>(null);
 
 const PROGRESS_EVENT = "updater://progress";
+
+/** 定时自动检查间隔 (12 小时)。 */
+const AUTO_CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000;
+/**
+ * 挂钟心跳间隔 (15 分钟)。
+ * 用「挂钟时间差 + 短周期心跳」而非直接 setInterval(12h):
+ * 1) 电脑合盖休眠期间计时器会被系统挂起, 唤醒后挂钟差值仍能准时触发;
+ * 2) 手动检查会刷新 lastCheckedAtRef, 自然顺延下一次自动检查;
+ * 3) React effect 重建不会重置 12h 倒计时。
+ */
+const AUTO_CHECK_POLL_MS = 15 * 60 * 1000;
 
 export function UpdaterProvider({ children }: { children: ReactNode }) {
   const { data: settings } = useSettings();
@@ -66,9 +83,16 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
   const [progress, setProgress] = useState<UpdaterProgress | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const statusRef = useRef<UpdaterStatus>("idle");
+  const lastCheckedAtRef = useRef<number>(Date.now());
   const downloadedRef = useRef(0);
   const totalRef = useRef<number | null>(null);
   const rafIdRef = useRef<number | null>(null);
+
+  const updateStatus = useCallback((next: UpdaterStatus) => {
+    statusRef.current = next;
+    setStatus(next);
+  }, []);
 
   const flushProgress = useCallback(() => {
     rafIdRef.current = null;
@@ -119,7 +143,8 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
   }, [scheduleProgressFlush]);
 
   const check = useCallback(async () => {
-    setStatus("checking");
+    lastCheckedAtRef.current = Date.now();
+    updateStatus("checking");
     setErrorMessage(null);
     try {
       const linux = isLinuxPlatform();
@@ -129,10 +154,10 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
         );
         if (manual) {
           setDetected(manual);
-          setStatus("available");
+          updateStatus("available");
         } else {
           setDetected(null);
-          setStatus("up_to_date");
+          updateStatus("up_to_date");
         }
         return;
       }
@@ -140,7 +165,7 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
       const info = await api.checkForUpdate();
       if (!info) {
         setDetected(null);
-        setStatus("up_to_date");
+        updateStatus("up_to_date");
         return;
       }
       setDetected({
@@ -148,17 +173,17 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
         version: info.version,
         body: info.body,
       });
-      setStatus("available");
+      updateStatus("available");
     } catch (e) {
       console.warn("[updater] check failed", e);
       setErrorMessage(errorText(e));
-      setStatus("error");
+      updateStatus("error");
     }
-  }, [settings?.update_source]);
+  }, [settings?.update_source, updateStatus]);
 
   const install = useCallback(async () => {
     if (!detected || detected.kind !== "auto") return;
-    setStatus("downloading");
+    updateStatus("downloading");
     downloadedRef.current = 0;
     totalRef.current = null;
     setProgress({ downloaded: 0, total: null });
@@ -166,13 +191,13 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
       // Rust 端跑 download_and_install,进度通过 PROGRESS_EVENT 推送(上面 useEffect 监听)
       // 解压安装但 *不* 自动重启,留给用户决定时机 (cc-router 是常驻代理)
       await api.downloadInstallUpdate();
-      setStatus("ready");
+      updateStatus("ready");
     } catch (e) {
       console.warn("[updater] install failed", e);
       setErrorMessage(errorText(e));
-      setStatus("error");
+      updateStatus("error");
     }
-  }, [detected]);
+  }, [detected, updateStatus]);
 
   const restart = useCallback(async () => {
     try {
@@ -183,10 +208,10 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const dismiss = useCallback(() => {
-    setStatus("idle");
+    updateStatus("idle");
     setProgress(null);
     setErrorMessage(null);
-  }, []);
+  }, [updateStatus]);
 
   useEffect(
     () => () => {
@@ -219,7 +244,16 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
     [status, detected, progress, errorMessage, check, install, restart, dismiss],
   );
 
-  return <UpdaterContext.Provider value={value}>{children}</UpdaterContext.Provider>;
+  const scheduleMeta = useMemo<UpdaterScheduleMeta>(
+    () => ({ statusRef, lastCheckedAtRef }),
+    [],
+  );
+
+  return (
+    <UpdaterScheduleContext.Provider value={scheduleMeta}>
+      <UpdaterContext.Provider value={value}>{children}</UpdaterContext.Provider>
+    </UpdaterScheduleContext.Provider>
+  );
 }
 
 export function useUpdater(): UpdaterState {
@@ -231,21 +265,50 @@ export function useUpdater(): UpdaterState {
 }
 
 /**
- * 启动时自动检查一次 (settings.auto_check_updates 关闭时跳过)。
- * 必须等设置加载完再决定: 既要读开关, check 闭包也要带上正确的 update_source
- * (Linux deb 的手动比对按它选 manifest)。每次启动至多判定一次 ——
- * 运行中把开关从关切到开不会补查, 下次启动生效。
+ * 自动检查更新: 启动时检查一次, 之后每 12 小时定时静默复查一次
+ * (settings.auto_check_updates 关闭时跳过启动检查并停止定时器)。
+ *
+ * - 启动判定等设置加载完后至多执行一次 (带入正确的 update_source)。
+ * - 定时检查基于挂钟时间差 (15 分钟心跳), 仅在 idle / up_to_date / error
+ *   状态下触发, 绝不打断正在检查、下载、待重启或已发现新版本的状态。
  */
 export function useUpdaterAutoCheck() {
   const { check } = useUpdater();
+  const scheduleMeta = useContext(UpdaterScheduleContext);
   const { data: settings } = useSettings();
   const decidedRef = useRef(false);
+  const checkRef = useRef(check);
+  checkRef.current = check;
+
   useEffect(() => {
     if (!settings || decidedRef.current) return;
     decidedRef.current = true;
     if (!settings.auto_check_updates) return;
     void check();
   }, [settings, check]);
+
+  const autoCheckEnabled = settings?.auto_check_updates === true;
+  useEffect(() => {
+    if (!autoCheckEnabled || !scheduleMeta) return;
+    const id = window.setInterval(() => {
+      const current = scheduleMeta.statusRef.current;
+      if (
+        current === "checking" ||
+        current === "downloading" ||
+        current === "ready" ||
+        current === "available"
+      ) {
+        return;
+      }
+      if (Date.now() - scheduleMeta.lastCheckedAtRef.current < AUTO_CHECK_INTERVAL_MS) {
+        return;
+      }
+      void checkRef.current();
+    }, AUTO_CHECK_POLL_MS);
+    return () => {
+      window.clearInterval(id);
+    };
+  }, [autoCheckEnabled, scheduleMeta]);
 }
 
 async function fetchManifestForManualCompare(

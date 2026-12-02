@@ -111,7 +111,7 @@ pub struct Settings {
     /// 导出用量小票时是否播放「小票机吐纸」动画. 默认开. 纯前端偏好, 后端不读.
     #[serde(default = "default_receipt_print_animation")]
     pub receipt_print_animation: bool,
-    /// 启动时是否自动检查新版本. 默认开 (老 settings.json 缺字段也视为开, 保持升级前行为).
+    /// 启动时及之后每 12 小时是否自动检查新版本. 默认开 (老 settings.json 缺字段也视为开, 保持升级前行为).
     /// 关闭后只在用户手动检查 (更新页按钮 / 托盘「检查更新」) 时联网. 纯前端偏好, 后端不读.
     #[serde(default = "default_auto_check_updates")]
     pub auto_check_updates: bool,

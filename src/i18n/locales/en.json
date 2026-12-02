@@ -35,7 +35,7 @@
   "settings.update.source.international": "Global",
   "settings.update.source.china": "Mainland China",
   "settings.update.autoCheck.label": "Check for updates automatically",
-  "settings.update.autoCheck.desc": "Looks for a new version once at launch. When off, it only goes online when you check manually",
+  "settings.update.autoCheck.desc": "Checks for a new version at launch and every 12 hours after. When off, it only goes online when you check manually",
   "settings.section.proxy": "Proxy service",
   "settings.proxy.statusRunning": "Running",
   "settings.proxy.statusStopped": "Stopped",
