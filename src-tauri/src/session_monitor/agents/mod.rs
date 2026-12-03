@@ -85,12 +85,14 @@ impl Client {
         &[Client::Claude, Client::Codex, Client::OpenCode, Client::Pi];
 
     pub(crate) fn spec(self) -> &'static AgentSpec {
-        match self {
+        let spec = match self {
             Client::Claude => &claude::SPEC,
             Client::Codex => &codex::SPEC,
             Client::OpenCode => &opencode::SPEC,
             Client::Pi => &pi::SPEC,
-        }
+        };
+        debug_assert_eq!(spec.client, self, "spec registered under the wrong client");
+        spec
     }
 }
 
