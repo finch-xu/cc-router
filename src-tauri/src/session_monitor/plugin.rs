@@ -5,8 +5,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use tokio::{fs, process::Command};
 
+use super::agents::Installer;
 use super::collector::{flag, private_dir};
-use super::{Client, Monitor, CLAUDE_HOOKS, CODEX_HOOKS, COMMON_HOOKS};
+use super::{Client, Monitor};
 use crate::error::{AppError, AppResult};
 
 const MARKETPLACE: &str = "cc-router-local";
@@ -63,7 +64,7 @@ async fn client_status(root: &Path, client: Client) -> AppResult<Connection> {
 
 pub(super) async fn status(monitor: &Monitor) -> AppResult<Vec<Status>> {
     let mut rows = Vec::new();
-    for client in [Client::Claude, Client::Codex] {
+    for &client in Client::ALL {
         let connection = client_status(&monitor.root, client).await?;
         let (last_report_ms, error) = monitor
             .store
@@ -161,13 +162,9 @@ fn hooks(exe: &Path, root: &Path, client: Client) -> AppResult<Value> {
             handler["commandWindows"] = json!(command);
         }
     }
-    let extra = match client {
-        Client::Claude => CLAUDE_HOOKS,
-        Client::Codex => CODEX_HOOKS,
-    };
-    let events: Map<String, Value> = COMMON_HOOKS
+    let Installer::CliMarketplace { hook_events } = client.spec().installer;
+    let events: Map<String, Value> = hook_events
         .iter()
-        .chain(extra)
         .map(|name| ((*name).to_owned(), json!([{ "hooks": [handler.clone()] }])))
         .collect();
     Ok(json!({ "hooks": events }))
@@ -216,7 +213,7 @@ async fn prepare_marketplace(root: &Path, exe: &Path, client: Client) -> AppResu
 }
 
 fn executable(client: Client) -> PathBuf {
-    let program = client.name();
+    let program = client.spec().executable;
     let mut names = vec![program.to_owned()];
     if cfg!(windows) {
         names = vec![

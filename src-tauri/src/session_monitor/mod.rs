@@ -1,7 +1,10 @@
 //! In-memory client session monitoring with a local, metadata-only hook inbox.
 
+mod agents;
 mod collector;
 mod plugin;
+
+pub use agents::{Caps, Correlation};
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -182,180 +185,9 @@ struct Event {
     activity: Activity,
 }
 
-const COMMON_HOOKS: &[&str] = &[
-    "SessionStart",
-    "SessionEnd",
-    "UserPromptSubmit",
-    "Stop",
-    "PreToolUse",
-    "PostToolUse",
-    "PermissionRequest",
-    "PreCompact",
-    "PostCompact",
-    "SubagentStart",
-    "SubagentStop",
-];
-const CLAUDE_HOOKS: &[&str] = &[
-    "StopFailure",
-    "PostToolUseFailure",
-    "PermissionDenied",
-    "Notification",
-    "PostModelSwitch",
-    "CwdChanged",
-];
-const CODEX_HOOKS: &[&str] = &["Interrupt", "PreModelRequest", "PostModelRequest"];
-
 impl Event {
     fn from_payload(client: Client, raw: &Value, at: i64) -> Option<Self> {
-        let id = session_id(raw.get("session_id")?.as_str()?)?.to_owned();
-        let event = raw.get("hook_event_name").and_then(Value::as_str);
-        let window = raw.get("context_window");
-        let context = (client == Client::Claude && event.is_none())
-            .then_some(window)
-            .flatten();
-        let kind = match event {
-            None if client == Client::Claude && raw.get("model").is_some_and(Value::is_object) => {
-                "status_line"
-            }
-            Some("SessionStart") if raw["source"] == "compact" => "session_restored",
-            Some("SessionStart") => "session_started",
-            Some("SessionEnd") => "session_ended",
-            Some("UserPromptSubmit") if raw["prompt_source"] == "steer" => "steered",
-            Some("UserPromptSubmit") => "turn_started",
-            Some("Stop") => "turn_finished",
-            Some("StopFailure") => "turn_failed",
-            Some("Interrupt") => "interrupted",
-            Some("PreToolUse") => "tool_called",
-            Some("PostToolUse") if raw["executed"] == false => "tool_skipped",
-            Some("PostToolUse") => "tool_finished",
-            Some("PostToolUseFailure") => "tool_failed",
-            Some("PermissionRequest") => "approval_requested",
-            Some("PermissionDenied") => "approval_denied",
-            Some("Notification") if raw["notification_type"] == "permission_prompt" => {
-                "waiting_approval"
-            }
-            Some("PreCompact") => "compact_started",
-            Some("PostCompact") => "compact_finished",
-            Some("SubagentStart") => "agent_started",
-            Some("SubagentStop") => "agent_finished",
-            Some("PostModelSwitch") => "model_switched",
-            Some("PreModelRequest") => "model_started",
-            Some("PostModelRequest") if raw["status"] == "completed" => "model_finished",
-            Some("PostModelRequest") if raw["status"] == "cancelled" => "model_cancelled",
-            Some("PostModelRequest") if raw["status"] == "failed" => "model_failed",
-            Some("CwdChanged") => "cwd_changed",
-            _ => return None,
-        };
-        let mut activity = Activity::new(kind, at);
-        activity.tool = label(raw, "tool_name", 100);
-        activity.duration_ms = raw["duration_ms"].as_u64();
-        activity.tool_use_id = label(raw, "tool_use_id", 128);
-        if !matches!(kind, "agent_started" | "agent_finished") && raw["agent_id"].is_string() {
-            activity.agent_type = label(raw, "agent_type", 80);
-        }
-        if kind == "tool_finished" && client == Client::Codex {
-            // Codex can call PostToolUse after a Bash failure. Keep only a structured
-            // exit code when the tool supplies one, never copy the tool response.
-            let result = &raw["tool_response"];
-            if let Some(code) = result["exit_code"].as_i64().filter(|code| *code != 0) {
-                activity.kind = "tool_failed".into();
-                activity.detail = Some(code.to_string());
-            }
-        }
-        activity.detail = activity.detail.or_else(|| match kind {
-            "compact_started" | "compact_finished" => {
-                label(raw, "trigger", 20).filter(|s| matches!(s.as_str(), "auto" | "manual"))
-            }
-            "session_started" => label(raw, "source", 32)
-                .filter(|s| matches!(s.as_str(), "startup" | "resume" | "clear" | "fork")),
-            "turn_failed" => label(raw, "error", 64).filter(|s| {
-                matches!(
-                    s.as_str(),
-                    "rate_limit"
-                        | "authentication_failed"
-                        | "oauth_org_not_allowed"
-                        | "account_on_hold"
-                        | "billing_error"
-                        | "invalid_request"
-                        | "model_not_found"
-                        | "server_error"
-                        | "max_output_tokens"
-                        | "cloud_credential_error"
-                        | "unknown"
-                )
-            }),
-            "tool_failed" => raw["error"]
-                .as_str()
-                .and_then(|s| s.lines().next())
-                .and_then(|s| s.strip_prefix("Exit code "))
-                .and_then(|s| s.parse::<i32>().ok())
-                .map(|code| code.to_string()),
-            "agent_started" | "agent_finished" => label(raw, "agent_type", 80),
-            "model_switched" => label(raw, "to_model", 128),
-            "model_started" | "model_finished" | "model_failed" | "model_cancelled" => {
-                label(raw, "model", 128)
-            }
-            _ => None,
-        });
-        let context = context.and_then(|value| {
-            let window = value["context_window_size"]
-                .as_u64()
-                .filter(|window| *window > 0)?;
-            let percent = value["used_percentage"].as_f64()?.clamp(0.0, 100.0);
-            let used = value["total_input_tokens"].as_u64()?;
-            Some(Context {
-                used,
-                window,
-                percent,
-                approximate: false,
-                at_ms: at,
-            })
-        });
-        let cache = raw["prompt_cache"].as_object().map(|_| {
-            let cache = &raw["prompt_cache"];
-            Cache {
-                hit_ratio: cache["hit_ratio"].as_f64(),
-                expires_at: cache["expires_at"].as_u64(),
-                warm: cache["warm"].as_bool(),
-                requests: cache["requests"].as_u64(),
-                misses: cache["misses"].as_u64(),
-            }
-        });
-        let limits = (kind == "status_line").then(|| {
-            ["five_hour", "seven_day", "spend_limit"]
-                .into_iter()
-                .filter_map(|key| {
-                    let data = raw["rate_limits"].get(key)?;
-                    Some(RateLimit {
-                        window: key.to_owned(),
-                        minutes: None,
-                        used_percentage: data["used_percentage"].as_f64(),
-                        resets_at: data["resets_at"].as_u64(),
-                    })
-                })
-                .collect()
-        });
-        Some(Self {
-            client,
-            id,
-            activity,
-            context,
-            cache,
-            limits,
-            turn_id: label(raw, "turn_id", 128).or_else(|| label(raw, "prompt_id", 128)),
-            agent_id: label(raw, "agent_id", 128),
-            agent_type: label(raw, "agent_type", 80),
-            cwd: label(raw, "new_cwd", 500).or_else(|| label(raw, "cwd", 500)),
-            model: label(raw, "to_model", 128)
-                .or_else(|| label(raw, "model", 128))
-                .or_else(|| label(&raw["model"], "id", 128)),
-            previous_model: label(raw, "from_model", 128),
-            permission: label(raw, "permission_mode", 48),
-            usage: (event == Some("PostModelRequest"))
-                .then(|| Usage::read(&raw["token_usage"]))
-                .flatten(),
-            snapshot_usage: None,
-        })
+        (client.spec().normalize)(raw, at)
     }
 }
 
@@ -519,7 +351,8 @@ impl Store {
             if !child_event && !agent_lifecycle {
                 session.cwd = event.cwd.or_else(|| session.cwd.take());
                 session.permission = event.permission.or_else(|| session.permission.take());
-                if event.client == Client::Codex && kind == "model_started" {
+                if event.client.spec().quirks.model_switch_from_requests && kind == "model_started"
+                {
                     if let (Some(previous), Some(next)) = (&session.model, &event.model) {
                         if previous != next {
                             let mut switched = Activity::new("model_switched", at);
@@ -558,7 +391,7 @@ impl Store {
                         session.agents.clear();
                     }
                     "turn_started" => {
-                        if event.client == Client::Codex
+                        if event.client.spec().quirks.steer_on_repeated_turn
                             && session.turn_finished_ms.is_none()
                             && event.turn_id.is_some()
                             && event.turn_id == session.turn_id
@@ -701,7 +534,7 @@ impl Monitor {
 
     pub async fn clear_opt_in(&self) {
         let _guard = self.install_lock.lock().await;
-        for client in [Client::Claude, Client::Codex] {
+        for &client in Client::ALL {
             // Factory reset stops consent to collect. Keep the connection visible
             // so the user can still remove the external plugin from the desktop.
             let path = collector::flag(&self.root, client);

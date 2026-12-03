@@ -241,3 +241,13 @@ fn passive_status_updates_do_not_keep_a_lost_turn_running() {
     assert_eq!(rows[0].status, "unknown");
     assert_eq!(rows[0].turn_finished_ms, Some(10));
 }
+
+#[test]
+fn every_client_has_a_matching_spec() {
+    let mut seen = std::collections::HashSet::new();
+    for &client in Client::ALL {
+        assert_eq!(client.spec().client, client);
+        assert_eq!(Client::parse(client.name()), Some(client));
+        assert!(seen.insert(client), "duplicate client {client:?}");
+    }
+}

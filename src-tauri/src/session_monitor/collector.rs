@@ -77,10 +77,10 @@ pub fn cli_entry() -> bool {
             }
         }
     }
-    if client == Client::Codex {
-        // Stop and SubagentStop expect JSON when stdout is present. An empty object
-        // carries no model-facing context and lets the normal lifecycle continue.
-        let _ = std::io::stdout().write_all(b"{}\n");
+    if let Some(reply) = client.spec().hook_stdout {
+        // Codex: Stop and SubagentStop expect JSON when stdout is present. An empty
+        // object carries no model-facing context and lets the normal lifecycle continue.
+        let _ = std::io::stdout().write_all(reply);
     }
     true
 }
@@ -89,19 +89,8 @@ fn collect(root: &Path, client: Client, raw: &Value) -> std::io::Result<()> {
     let Some(mut event) = Event::from_payload(client, raw, Utc::now().timestamp_millis()) else {
         return Ok(());
     };
-    if client == Client::Codex
-        && matches!(
-            event.activity.kind.as_str(),
-            "session_started" | "model_finished" | "turn_finished" | "compact_finished"
-        )
-    {
-        if let Some(rollout) = raw["transcript_path"].as_str().and_then(owned_rollout) {
-            if let Some(snapshot) = rollout_snapshot(&rollout, &event.id, event.activity.at_ms) {
-                event.context = snapshot.context;
-                event.snapshot_usage = snapshot.usage;
-                event.limits = snapshot.limits;
-            }
-        }
+    if let Some(enrich) = client.spec().enrich {
+        enrich(raw, &mut event);
     }
     let inbox = root.join("inbox");
     if fs::read_dir(&inbox)?.take(MAX_PENDING).count() >= MAX_PENDING {
@@ -126,6 +115,23 @@ fn collect(root: &Path, client: Client, raw: &Value) -> std::io::Result<()> {
         let _ = fs::remove_file(&tmp);
     }
     result
+}
+
+/// Codex: context, cumulative usage and limits come from the session rollout file.
+pub(super) fn codex_rollout(raw: &Value, event: &mut Event) {
+    if !matches!(
+        event.activity.kind.as_str(),
+        "session_started" | "model_finished" | "turn_finished" | "compact_finished"
+    ) {
+        return;
+    }
+    if let Some(rollout) = raw["transcript_path"].as_str().and_then(owned_rollout) {
+        if let Some(snapshot) = rollout_snapshot(&rollout, &event.id, event.activity.at_ms) {
+            event.context = snapshot.context;
+            event.snapshot_usage = snapshot.usage;
+            event.limits = snapshot.limits;
+        }
+    }
 }
 
 fn owned_rollout(name: &str) -> Option<PathBuf> {
