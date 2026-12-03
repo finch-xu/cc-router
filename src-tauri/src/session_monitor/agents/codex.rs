@@ -35,6 +35,7 @@ fn normalize(raw: &Value, at: i64) -> Option<Event> {
 pub(super) static SPEC: AgentSpec = AgentSpec {
     client: Client::Codex,
     executable: "codex",
+    min_version: None,
     installer: Installer::CliMarketplace { hook_events: HOOKS },
     normalize,
     enrich: Some(crate::session_monitor::collector::codex_rollout),

@@ -7,6 +7,7 @@ use tokio::{fs, process::Command};
 
 use super::agents::Installer;
 use super::collector::{flag, private_dir};
+use super::plugin_file::{self, version_at_least};
 use super::{Client, Monitor};
 use crate::error::{AppError, AppResult};
 
@@ -127,7 +128,7 @@ async fn write_json(path: &Path, value: &Value) -> AppResult<()> {
     write_private(path, bytes).await
 }
 
-async fn write_private(path: &Path, bytes: Vec<u8>) -> AppResult<()> {
+pub(super) async fn write_private(path: &Path, bytes: Vec<u8>) -> AppResult<()> {
     let path = path.to_owned();
     tokio::task::spawn_blocking(move || {
         use std::io::Write;
@@ -562,6 +563,30 @@ pub(super) async fn configure(monitor: &Monitor, client: Client, action: Action)
             .filter(|value| !value.is_empty())
             .map(PathBuf::from)
             .unwrap_or(std::env::current_exe()?);
+        if let Some(min) = client.spec().min_version {
+            // An unknown version (CLI not on the app's PATH) is not proof it is too old.
+            if let Some(found) = version(client).await {
+                if !version_at_least(&found, min) {
+                    return Err(AppError::BadRequest(format!(
+                        "{} {found} is too old for session monitoring; {min} or newer is required",
+                        client.spec().executable
+                    )));
+                }
+            }
+        }
+        if let Installer::PluginFile {
+            dir,
+            file_name,
+            render,
+        } = client.spec().installer
+        {
+            let contents = render(&exe, root)?;
+            fs::write(&cleanup, b"").await?;
+            plugin_file::install(&dir()?.join(file_name), &contents).await?;
+            fs::write(marker, b"").await?;
+            remove_if_present(&cleanup).await?;
+            return Ok(());
+        }
         let marketplace = prepare_marketplace(root, &exe, client).await?;
         let marketplace = marketplace
             .to_str()
@@ -592,6 +617,14 @@ pub(super) async fn configure(monitor: &Monitor, client: Client, action: Action)
         remove_if_present(&marker).await?;
         remove_if_present(&paused).await?;
         stop_sessions(monitor, client).await;
+        if let Installer::PluginFile { dir, file_name, .. } = client.spec().installer {
+            plugin_file::remove(&dir()?.join(file_name)).await?;
+            remove_if_present(&cleanup).await?;
+            if let Ok(mut store) = monitor.store.lock() {
+                store.last_report.remove(&client);
+            }
+            return Ok(());
+        }
         if client == Client::Claude {
             restore_status_line(root).await?;
         }

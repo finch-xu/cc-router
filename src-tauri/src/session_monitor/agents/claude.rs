@@ -38,6 +38,7 @@ fn normalize(raw: &Value, at: i64) -> Option<Event> {
 pub(super) static SPEC: AgentSpec = AgentSpec {
     client: Client::Claude,
     executable: "claude",
+    min_version: None,
     installer: Installer::CliMarketplace { hook_events: HOOKS },
     normalize,
     enrich: None,

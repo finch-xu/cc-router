@@ -3,6 +3,7 @@
 mod agents;
 mod collector;
 mod plugin;
+mod plugin_file;
 
 pub use agents::{Caps, Correlation};
 

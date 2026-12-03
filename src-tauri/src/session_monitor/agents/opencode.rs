@@ -10,6 +10,7 @@ fn normalize(raw: &Value, at: i64) -> Option<Event> {
 pub(super) static SPEC: AgentSpec = AgentSpec {
     client: Client::OpenCode,
     executable: "opencode",
+    min_version: None,
     installer: Installer::Unsupported,
     normalize,
     enrich: None,

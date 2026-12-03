@@ -7,14 +7,20 @@ mod inprocess;
 mod opencode;
 mod pi;
 
+use std::path::{Path, PathBuf};
+
 use serde::Serialize;
 use serde_json::Value;
+
+use crate::error::AppResult;
 
 use super::{label, session_id, Activity, Cache, Client, Context, Event, RateLimit, Usage};
 
 pub(crate) struct AgentSpec {
     pub client: Client,
     pub executable: &'static str,
+    /// Oldest client version whose plugin API the monitor relies on.
+    pub min_version: Option<&'static str>,
     pub(super) installer: Installer,
     pub(super) normalize: fn(&Value, i64) -> Option<Event>,
     /// Adds data read outside the hook payload (Codex rollout snapshot).
@@ -29,6 +35,12 @@ pub(crate) struct AgentSpec {
 pub(super) enum Installer {
     CliMarketplace {
         hook_events: &'static [&'static str],
+    },
+    /// One file in a directory the agent auto-loads; `render(exe, root)` builds it.
+    PluginFile {
+        dir: fn() -> AppResult<PathBuf>,
+        file_name: &'static str,
+        render: fn(&Path, &Path) -> AppResult<String>,
     },
     /// Placeholder until the client's own installer exists.
     Unsupported,

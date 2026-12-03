@@ -10,6 +10,7 @@ fn normalize(raw: &Value, at: i64) -> Option<Event> {
 pub(super) static SPEC: AgentSpec = AgentSpec {
     client: Client::Pi,
     executable: "pi",
+    min_version: None,
     installer: Installer::Unsupported,
     normalize,
     enrich: None,
