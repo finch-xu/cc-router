@@ -32,6 +32,9 @@ const RETAIN_MS: i64 = 24 * 60 * 60 * 1000;
 pub enum Client {
     Claude,
     Codex,
+    #[serde(rename = "opencode")]
+    OpenCode,
+    Pi,
 }
 
 impl Client {
@@ -39,6 +42,8 @@ impl Client {
         match name {
             "claude" => Some(Self::Claude),
             "codex" => Some(Self::Codex),
+            "opencode" => Some(Self::OpenCode),
+            "pi" => Some(Self::Pi),
             _ => None,
         }
     }
@@ -47,6 +52,8 @@ impl Client {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
+            Self::OpenCode => "opencode",
+            Self::Pi => "pi",
         }
     }
 }

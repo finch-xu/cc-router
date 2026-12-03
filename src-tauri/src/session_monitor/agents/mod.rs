@@ -3,6 +3,9 @@
 
 mod claude;
 mod codex;
+mod inprocess;
+mod opencode;
+mod pi;
 
 use serde::Serialize;
 use serde_json::Value;
@@ -27,6 +30,8 @@ pub(super) enum Installer {
     CliMarketplace {
         hook_events: &'static [&'static str],
     },
+    /// Placeholder until the client's own installer exists.
+    Unsupported,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,17 +71,20 @@ pub(super) struct HookOpts {
 }
 
 impl Client {
-    pub const ALL: &'static [Client] = &[Client::Claude, Client::Codex];
+    pub const ALL: &'static [Client] =
+        &[Client::Claude, Client::Codex, Client::OpenCode, Client::Pi];
 
     pub(crate) fn spec(self) -> &'static AgentSpec {
         match self {
             Client::Claude => &claude::SPEC,
             Client::Codex => &codex::SPEC,
+            Client::OpenCode => &opencode::SPEC,
+            Client::Pi => &pi::SPEC,
         }
     }
 }
 
-const _: () = assert!(Client::ALL.len() == 2);
+const _: () = assert!(Client::ALL.len() == 4);
 
 /// Shared projection for hook-shaped payloads (Claude Code style hook names).
 /// Only whitelisted metadata is copied; prompts, tool input and tool output never are.

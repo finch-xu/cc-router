@@ -171,6 +171,12 @@ pub fn from_entry(entry: &RequestLogEntry, auth_type: Option<AuthType>) -> Reque
     }
 }
 
+/// Rows written by a newer build may name a client this build does not know: drop the link.
+fn live_session(client: Option<String>, id: Option<String>) -> Option<LiveSession> {
+    let client = crate::session_monitor::Client::parse(client.as_deref()?)?;
+    Some(LiveSession { client: client.name().to_owned(), id: id? })
+}
+
 /// `requests` 表的列, 供 [`from_row`] 使用。SELECT 里拼上它, 列名与 [`from_row`] 读取的一一对应。
 pub(crate) const SUMMARY_COLUMNS: &str = "id, timestamp, virtual_model_name, subscription_id, provider_id,
     real_model_name, response_model_name, status, http_status, ttft_ms, first_content_ms, total_latency_ms,
@@ -206,10 +212,7 @@ pub(crate) fn from_row(r: &sqlx::sqlite::SqliteRow, auth: &HashMap<String, AuthT
         step: opt_i64("purpose_step").and_then(|v| u32::try_from(v).ok()),
         prev_tools: parse_tool_names(opt_str("purpose_prev_tools").as_deref()),
     });
-    let session = match (opt_str("session_client"), opt_str("session_id")) {
-        (Some(client), Some(id)) => Some(LiveSession { client, id }),
-        _ => None,
-    };
+    let session = live_session(opt_str("session_client"), opt_str("session_id"));
     RequestSummary {
         id: r.try_get("id").unwrap_or_default(),
         timestamp: r.try_get("timestamp").unwrap_or(0),
@@ -317,6 +320,14 @@ pub(crate) fn sample_summary(id: &str) -> RequestSummary {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_feed_ignores_unknown_session_client() {
+        assert!(live_session(Some("qwen".into()), Some("s1".into())).is_none());
+        assert!(live_session(Some("claude".into()), None).is_none());
+        let known = live_session(Some("pi".into()), Some("s1".into())).unwrap();
+        assert_eq!((known.client.as_str(), known.id.as_str()), ("pi", "s1"));
+    }
 
     fn item(ts: i64) -> RequestSummary {
         RequestSummary {

@@ -66,6 +66,9 @@ async fn client_status(root: &Path, client: Client) -> AppResult<Connection> {
 pub(super) async fn status(monitor: &Monitor) -> AppResult<Vec<Status>> {
     let mut rows = Vec::new();
     for &client in Client::ALL {
+        if matches!(client.spec().installer, Installer::Unsupported) {
+            continue;
+        }
         let connection = client_status(&monitor.root, client).await?;
         let (last_report_ms, error) = monitor
             .store
@@ -164,12 +167,18 @@ fn hooks(exe: &Path, root: &Path, client: Client) -> AppResult<Value> {
             handler["commandWindows"] = json!(command);
         }
     }
-    let Installer::CliMarketplace { hook_events } = client.spec().installer;
+    let Installer::CliMarketplace { hook_events } = client.spec().installer else {
+        return Err(not_a_marketplace(client));
+    };
     let events: Map<String, Value> = hook_events
         .iter()
         .map(|name| ((*name).to_owned(), json!([{ "hooks": [handler.clone()] }])))
         .collect();
     Ok(json!({ "hooks": events }))
+}
+
+fn not_a_marketplace(client: Client) -> AppError {
+    AppError::BadRequest(format!("{} is not supported yet", client.name()))
 }
 
 fn marketplace_root(root: &Path, client: Client) -> PathBuf {
@@ -196,6 +205,7 @@ async fn prepare_marketplace(root: &Path, exe: &Path, client: Client) -> AppResu
                 "category": "Productivity"
             }),
         ),
+        Client::OpenCode | Client::Pi => return Err(not_a_marketplace(client)),
     };
     fs::create_dir_all(marketplace.join(catalog_dir)).await?;
     fs::create_dir_all(plugin.join(manifest_dir)).await?;
@@ -485,6 +495,7 @@ async fn owns_marketplace(root: &Path, cli: &Path, client: Client) -> AppResult<
     let (items, path_key) = match client {
         Client::Claude => (&catalog, "path"),
         Client::Codex => (&catalog["marketplaces"], "root"),
+        Client::OpenCode | Client::Pi => return Err(not_a_marketplace(client)),
     };
     let items = items
         .as_array()
@@ -518,6 +529,9 @@ pub(super) async fn configure(monitor: &Monitor, client: Client, action: Action)
     let marker = flag(root, client);
     let cleanup = cleanup_flag(root, client);
     let paused = pause_flag(root, client);
+    if matches!(client.spec().installer, Installer::Unsupported) {
+        return Err(not_a_marketplace(client));
+    }
     let current = client_status(root, client).await?;
     if matches!(action, Action::Pause) {
         if current == Connection::Enabled {
@@ -586,6 +600,7 @@ pub(super) async fn configure(monitor: &Monitor, client: Client, action: Action)
             match client {
                 Client::Claude => run(&cli, &["plugin", "uninstall", &selector, "--json"]).await?,
                 Client::Codex => run(&cli, &["plugin", "remove", &selector]).await?,
+                Client::OpenCode | Client::Pi => return Err(not_a_marketplace(client)),
             }
         }
         if owned == Some(true) {
@@ -740,7 +755,11 @@ mod management_tests {
         let monitor = Monitor::new(root.path().to_owned());
         let rows = serde_json::to_value(status(&monitor).await.unwrap()).unwrap();
         let rows = rows.as_array().unwrap();
-        assert_eq!(rows.len(), Client::ALL.len());
+        let supported = Client::ALL
+            .iter()
+            .filter(|client| !matches!(client.spec().installer, Installer::Unsupported))
+            .count();
+        assert_eq!(rows.len(), supported);
         for row in rows {
             assert!(row["caps"].is_object(), "{row}");
         }

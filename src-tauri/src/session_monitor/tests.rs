@@ -251,3 +251,140 @@ fn every_client_has_a_matching_spec() {
         assert!(seen.insert(client), "duplicate client {client:?}");
     }
 }
+
+fn inprocess(client: Client, raw: Value) -> Option<Event> {
+    Event::from_payload(client, &raw, 100)
+}
+
+#[test]
+fn inprocess_events_map_to_shared_kinds() {
+    let cases = [
+        (
+            json!({"hook_event_name":"SessionStart","source":"resume"}),
+            "session_started",
+        ),
+        (json!({"hook_event_name":"SessionEnd"}), "session_ended"),
+        (
+            json!({"hook_event_name":"UserPromptSubmit","turn_id":"t1"}),
+            "turn_started",
+        ),
+        (
+            json!({"hook_event_name":"Stop","turn_id":"t1"}),
+            "turn_finished",
+        ),
+        (
+            json!({"hook_event_name":"StopFailure","error":"rate_limit"}),
+            "turn_failed",
+        ),
+        (
+            json!({"hook_event_name":"PreToolUse","tool_name":"bash","tool_use_id":"c1"}),
+            "tool_called",
+        ),
+        (
+            json!({"hook_event_name":"PostToolUse","tool_name":"bash","duration_ms":5}),
+            "tool_finished",
+        ),
+        (
+            json!({"hook_event_name":"PostToolUseFailure","tool_name":"bash"}),
+            "tool_failed",
+        ),
+        (
+            json!({"hook_event_name":"PreCompact","trigger":"auto"}),
+            "compact_started",
+        ),
+        (
+            json!({"hook_event_name":"PostCompact","trigger":"manual"}),
+            "compact_finished",
+        ),
+        (
+            json!({"hook_event_name":"PostModelSwitch","to_model":"b","from_model":"a"}),
+            "model_switched",
+        ),
+        (
+            json!({"hook_event_name":"PostModelRequest","status":"completed"}),
+            "model_finished",
+        ),
+        (
+            json!({"hook_event_name":"PostModelRequest","status":"failed"}),
+            "model_failed",
+        ),
+        (
+            json!({"hook_event_name":"PostModelRequest","status":"cancelled"}),
+            "model_cancelled",
+        ),
+    ];
+    for client in [Client::OpenCode, Client::Pi] {
+        for (raw, kind) in &cases {
+            let mut raw = raw.clone();
+            raw["session_id"] = json!("ses_1");
+            let event = inprocess(client, raw.clone()).unwrap_or_else(|| panic!("{raw}"));
+            assert_eq!(event.client, client);
+            assert_eq!(event.activity.kind, *kind, "{raw}");
+        }
+    }
+}
+
+#[test]
+fn inprocess_payload_drops_content() {
+    for client in [Client::OpenCode, Client::Pi] {
+        for name in [
+            "UserPromptSubmit",
+            "PreToolUse",
+            "PostToolUse",
+            "PostModelRequest",
+            "Stop",
+        ] {
+            let event = inprocess(
+                client,
+                json!({
+                    "session_id":"ses_1", "hook_event_name":name, "tool_name":"bash",
+                    "status":"completed", "prompt":"sensitive", "tool_input":{"cmd":"sensitive"},
+                    "tool_response":"sensitive", "text":"sensitive", "error":"sensitive",
+                    "token_usage":{"input_tokens":1,"output_tokens":2,"text":"sensitive"}
+                }),
+            )
+            .unwrap();
+            let output = serde_json::to_string(&event).unwrap();
+            assert!(!output.contains("sensitive"), "{client:?} {name}: {output}");
+        }
+    }
+}
+
+#[test]
+fn inprocess_context_is_exact_and_clamped() {
+    let event = inprocess(
+        Client::Pi,
+        json!({"session_id":"s","hook_event_name":"Stop","context":{"used":300,"window":200}}),
+    )
+    .unwrap();
+    let context = event.context.unwrap();
+    assert_eq!(context.percent, 100.0);
+    assert!(!context.approximate);
+    let event = inprocess(
+        Client::Pi,
+        json!({"session_id":"s","hook_event_name":"Stop","context":{"used":1,"window":0}}),
+    )
+    .unwrap();
+    assert!(event.context.is_none());
+}
+
+#[test]
+fn inprocess_usage_counts_as_observed() {
+    let mut store = Store::default();
+    for at in [10, 20] {
+        store.apply(
+            Event::from_payload(
+                Client::OpenCode,
+                &json!({
+                    "session_id":"s", "hook_event_name":"PostModelRequest", "status":"completed",
+                    "token_usage":{"input_tokens":10,"output_tokens":3}
+                }),
+                at,
+            )
+            .unwrap(),
+        );
+    }
+    let usage = store.snapshot(21)[0].observed_usage.unwrap();
+    assert_eq!(usage.requests, Some(2));
+    assert_eq!(usage.input, 20);
+}
