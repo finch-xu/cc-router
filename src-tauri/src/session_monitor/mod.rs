@@ -22,6 +22,9 @@ use crate::provider::model::AuthType;
 #[cfg(test)]
 mod tests;
 
+/// Request header an in-process monitor plugin adds: `<client>:<session id>`.
+pub const MONITOR_SESSION_HEADER: &str = "x-ccr-session";
+
 const MAX_SESSIONS: usize = 64;
 const MAX_EVENTS: usize = 60;
 const STALE_MS: i64 = 15 * 60 * 1000;

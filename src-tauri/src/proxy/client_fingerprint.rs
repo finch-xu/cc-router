@@ -192,6 +192,19 @@ impl ClientContext {
         self
     }
 
+    /// `x-ccr-session: <client>:<id>` from an in-process monitor plugin. Only clients whose
+    /// spec declares header correlation may use it, so it cannot claim a Claude/Codex session.
+    fn plugin_session(&self, value: &str) -> Option<(crate::session_monitor::Client, String)> {
+        use crate::session_monitor::{session_id, Client, Correlation};
+        if self.entry_kind == RequestEntryKind::SystemOne {
+            return None;
+        }
+        let (client, id) = value.split_once(':')?;
+        let client = Client::parse(client)?;
+        (client.spec().correlation == Correlation::Header).then_some(())?;
+        Some((client, session_id(id)?.to_owned()))
+    }
+
     fn extract_monitor_identity(&self, headers: &HeaderMap, body: &serde_json::Value) -> Option<(crate::session_monitor::Client, String)> {
         use crate::session_monitor::{session_id, Client};
         let peer = self.ip.as_deref()?.parse::<std::net::IpAddr>().ok()?;
@@ -199,6 +212,10 @@ impl ClientContext {
             return None;
         }
         let header = |name| headers.get(name).and_then(|value| value.to_str().ok());
+        let plugin = header(crate::session_monitor::MONITOR_SESSION_HEADER);
+        if let Some(linked) = plugin.and_then(|value| self.plugin_session(value)) {
+            return Some(linked);
+        }
         let (client, id) = match (self.info.tool, self.entry_kind) {
             (Some("claude-code"), RequestEntryKind::Messages) => (Client::Claude, header("x-claude-code-session-id")?.to_owned()),
             (Some("codex-cli"), RequestEntryKind::Responses) => {

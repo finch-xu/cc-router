@@ -388,3 +388,140 @@ fn inprocess_usage_counts_as_observed() {
     assert_eq!(usage.requests, Some(2));
     assert_eq!(usage.input, 20);
 }
+
+fn link(
+    tool: Option<&'static str>,
+    ip: &str,
+    entry: crate::proxy::client_fingerprint::RequestEntryKind,
+    headers: &[(&str, &str)],
+) -> Option<(Client, String)> {
+    use crate::proxy::client_fingerprint::{ClientContext, ClientInfo};
+    let context = ClientContext {
+        info: ClientInfo {
+            tool,
+            ..Default::default()
+        },
+        ip: Some(ip.into()),
+        entry_kind: entry,
+        ..Default::default()
+    };
+    let mut map = axum::http::HeaderMap::new();
+    for (name, value) in headers {
+        map.insert(
+            axum::http::HeaderName::from_bytes(name.as_bytes()).unwrap(),
+            value.parse().unwrap(),
+        );
+    }
+    context
+        .with_monitor_identity(&map, &json!({}))
+        .monitor_session()
+}
+
+#[test]
+fn header_links_pi_session_on_loopback() {
+    use crate::proxy::client_fingerprint::RequestEntryKind::*;
+    for entry in [Messages, Responses, ChatCompletions] {
+        assert_eq!(
+            link(
+                None,
+                "127.0.0.1",
+                entry,
+                &[(MONITOR_SESSION_HEADER, "pi:abc-1")]
+            ),
+            Some((Client::Pi, "abc-1".into()))
+        );
+    }
+    assert_eq!(
+        link(
+            None,
+            "::1",
+            Messages,
+            &[(MONITOR_SESSION_HEADER, "opencode:ses_9")]
+        ),
+        Some((Client::OpenCode, "ses_9".into()))
+    );
+}
+
+#[test]
+fn header_ignored_from_non_loopback_peer() {
+    use crate::proxy::client_fingerprint::RequestEntryKind::Messages;
+    assert_eq!(
+        link(
+            None,
+            "192.168.1.5",
+            Messages,
+            &[(MONITOR_SESSION_HEADER, "pi:abc")]
+        ),
+        None
+    );
+}
+
+#[test]
+fn header_cannot_claim_native_clients() {
+    use crate::proxy::client_fingerprint::RequestEntryKind::Messages;
+    assert_eq!(
+        link(
+            None,
+            "127.0.0.1",
+            Messages,
+            &[(MONITOR_SESSION_HEADER, "claude:abc")]
+        ),
+        None
+    );
+}
+
+#[test]
+fn header_rejects_malformed_ids() {
+    use crate::proxy::client_fingerprint::RequestEntryKind::Messages;
+    let long = format!("opencode:{}", "a".repeat(129));
+    for value in ["pi:../x", "pi:", "pi", long.as_str()] {
+        assert_eq!(
+            link(
+                None,
+                "127.0.0.1",
+                Messages,
+                &[(MONITOR_SESSION_HEADER, value)]
+            ),
+            None,
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn header_ignored_on_systemone_entry() {
+    use crate::proxy::client_fingerprint::RequestEntryKind::SystemOne;
+    assert_eq!(
+        link(
+            None,
+            "127.0.0.1",
+            SystemOne,
+            &[(MONITOR_SESSION_HEADER, "pi:abc")]
+        ),
+        None
+    );
+}
+
+#[test]
+fn bad_header_does_not_break_claude_native_link() {
+    use crate::proxy::client_fingerprint::RequestEntryKind::Messages;
+    assert_eq!(
+        link(
+            Some("claude-code"),
+            "127.0.0.1",
+            Messages,
+            &[
+                ("x-claude-code-session-id", "s1"),
+                (MONITOR_SESSION_HEADER, "pi:../x")
+            ]
+        ),
+        Some((Client::Claude, "s1".into()))
+    );
+}
+
+#[test]
+fn forward_never_sends_monitor_header() {
+    assert!(crate::proxy::forward::is_hard_denied(
+        MONITOR_SESSION_HEADER
+    ));
+}
