@@ -2,6 +2,8 @@ import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/
 import type { ComponentType } from "react";
 import ClaudeCode from "@lobehub/icons/es/ClaudeCode";
 import Codex from "@lobehub/icons/es/Codex";
+import OpenCode from "@lobehub/icons/es/OpenCode";
+import { Bot } from "lucide-react";
 import { runtime } from "@/runtime";
 
 type AgentIcon = ComponentType<{ size?: number | string; "aria-hidden"?: boolean | "true" | "false" }>;
@@ -10,6 +12,8 @@ type AgentIcon = ComponentType<{ size?: number | string; "aria-hidden"?: boolean
 export const AGENTS = {
   claude: { name: "Claude Code", icon: ClaudeCode.Color as AgentIcon },
   codex: { name: "Codex CLI", icon: Codex as AgentIcon },
+  opencode: { name: "OpenCode", icon: OpenCode as AgentIcon },
+  pi: { name: "Pi", icon: Bot as AgentIcon },
 } as const;
 export type AgentClient = keyof typeof AGENTS;
 export type MonitorAction = "enable" | "pause" | "clear";
