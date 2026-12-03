@@ -42,8 +42,6 @@ pub(super) enum Installer {
         file_name: &'static str,
         render: fn(&Path, &Path) -> AppResult<String>,
     },
-    /// Placeholder until the client's own installer exists.
-    Unsupported,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

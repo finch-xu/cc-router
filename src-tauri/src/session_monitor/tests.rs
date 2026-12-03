@@ -525,3 +525,66 @@ fn forward_never_sends_monitor_header() {
         MONITOR_SESSION_HEADER
     ));
 }
+
+#[test]
+fn rendered_plugins_escape_paths() {
+    use std::path::Path;
+    let exe = Path::new("/Apps/it's \"cc\" router\\bin/cc-router");
+    let root = Path::new("/data/session monitor");
+    for client in [Client::OpenCode, Client::Pi] {
+        let agents::Installer::PluginFile { render, .. } = client.spec().installer else {
+            panic!("{client:?} must install a plugin file");
+        };
+        let text = render(exe, root).unwrap();
+        assert!(text
+            .lines()
+            .next()
+            .unwrap()
+            .contains(plugin_file::OWNER_MARK));
+        let exe_literal = serde_json::to_string(exe.to_str().unwrap()).unwrap();
+        assert!(
+            text.contains(&format!("const CCR_EXE = {exe_literal};")),
+            "{text}"
+        );
+        assert!(
+            !text.contains("__CCR_"),
+            "unfilled placeholder in {client:?}"
+        );
+        assert!(
+            text.contains("function ccrPayload"),
+            "core missing in {client:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn plugin_file_clients_round_trip_through_configure() {
+    let root = tempfile::tempdir().unwrap();
+    let agent_dir = tempfile::tempdir().unwrap();
+    // Only this test reads PI_CODING_AGENT_DIR.
+    std::env::set_var("PI_CODING_AGENT_DIR", agent_dir.path());
+    let monitor = Monitor::new(root.path().to_owned());
+    let file = agent_dir
+        .path()
+        .join("extensions/cc-router-session-monitor.js");
+    plugin::configure(&monitor, Client::Pi, MonitorAction::Enable)
+        .await
+        .unwrap();
+    assert!(collector::flag(&monitor.root, Client::Pi).is_file());
+    assert!(std::fs::read_to_string(&file)
+        .unwrap()
+        .contains(plugin_file::OWNER_MARK));
+    plugin::configure(&monitor, Client::Pi, MonitorAction::Pause)
+        .await
+        .unwrap();
+    assert!(file.is_file(), "pausing keeps the plugin installed");
+    plugin::configure(&monitor, Client::Pi, MonitorAction::Enable)
+        .await
+        .unwrap();
+    plugin::configure(&monitor, Client::Pi, MonitorAction::Clear)
+        .await
+        .unwrap();
+    assert!(!file.exists());
+    assert!(!collector::flag(&monitor.root, Client::Pi).is_file());
+    std::env::remove_var("PI_CODING_AGENT_DIR");
+}

@@ -67,9 +67,6 @@ async fn client_status(root: &Path, client: Client) -> AppResult<Connection> {
 pub(super) async fn status(monitor: &Monitor) -> AppResult<Vec<Status>> {
     let mut rows = Vec::new();
     for &client in Client::ALL {
-        if matches!(client.spec().installer, Installer::Unsupported) {
-            continue;
-        }
         let connection = client_status(&monitor.root, client).await?;
         let (last_report_ms, error) = monitor
             .store
@@ -530,9 +527,6 @@ pub(super) async fn configure(monitor: &Monitor, client: Client, action: Action)
     let marker = flag(root, client);
     let cleanup = cleanup_flag(root, client);
     let paused = pause_flag(root, client);
-    if matches!(client.spec().installer, Installer::Unsupported) {
-        return Err(not_a_marketplace(client));
-    }
     let current = client_status(root, client).await?;
     if matches!(action, Action::Pause) {
         if current == Connection::Enabled {
@@ -788,11 +782,7 @@ mod management_tests {
         let monitor = Monitor::new(root.path().to_owned());
         let rows = serde_json::to_value(status(&monitor).await.unwrap()).unwrap();
         let rows = rows.as_array().unwrap();
-        let supported = Client::ALL
-            .iter()
-            .filter(|client| !matches!(client.spec().installer, Installer::Unsupported))
-            .count();
-        assert_eq!(rows.len(), supported);
+        assert_eq!(rows.len(), Client::ALL.len());
         for row in rows {
             assert!(row["caps"].is_object(), "{row}");
         }
