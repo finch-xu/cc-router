@@ -40,6 +40,7 @@ pub struct Status {
     last_report_ms: Option<i64>,
     plugin_version: Option<&'static str>,
     error: Option<String>,
+    caps: super::Caps,
 }
 
 pub(super) fn cleanup_flag(root: &Path, client: Client) -> PathBuf {
@@ -83,6 +84,7 @@ pub(super) async fn status(monitor: &Monitor) -> AppResult<Vec<Status>> {
             error,
             plugin_version: matches!(connection, Connection::Enabled | Connection::Paused)
                 .then_some(PLUGIN_VERSION),
+            caps: client.spec().caps,
         });
     }
     Ok(rows)
@@ -730,6 +732,20 @@ mod management_tests {
             client_status(&monitor.root, Client::Codex).await.unwrap(),
             Connection::CleanupPending
         );
+    }
+
+    #[tokio::test]
+    async fn status_rows_carry_caps() {
+        let root = tempfile::tempdir().unwrap();
+        let monitor = Monitor::new(root.path().to_owned());
+        let rows = serde_json::to_value(status(&monitor).await.unwrap()).unwrap();
+        let rows = rows.as_array().unwrap();
+        assert_eq!(rows.len(), Client::ALL.len());
+        for row in rows {
+            assert!(row["caps"].is_object(), "{row}");
+        }
+        let codex = rows.iter().find(|row| row["client"] == "codex").unwrap();
+        assert_eq!(codex["caps"]["cache"], false);
     }
 
     #[tokio::test]

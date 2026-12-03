@@ -1,16 +1,36 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { ComponentType } from "react";
+import ClaudeCode from "@lobehub/icons/es/ClaudeCode";
+import Codex from "@lobehub/icons/es/Codex";
 import { runtime } from "@/runtime";
 
-export const agentNames = { claude: "Claude Code", codex: "Codex CLI" } as const;
-export type AgentClient = keyof typeof agentNames;
+type AgentIcon = ComponentType<{ size?: number | string; "aria-hidden"?: boolean | "true" | "false" }>;
+
+/** One entry per backend `session_monitor::Client` (keys are `Client::name()`). */
+export const AGENTS = {
+  claude: { name: "Claude Code", icon: ClaudeCode.Color as AgentIcon },
+  codex: { name: "Codex CLI", icon: Codex as AgentIcon },
+} as const;
+export type AgentClient = keyof typeof AGENTS;
 export type MonitorAction = "enable" | "pause" | "clear";
 
-interface AgentConnection {
+/** What a client can report; mirrors Rust `session_monitor::Caps`. */
+export interface AgentCaps {
+  context: boolean;
+  cumulative_usage: boolean;
+  observed_usage: boolean;
+  limits: boolean;
+  cache: boolean;
+  agents: boolean;
+}
+
+export interface AgentConnection {
   client: AgentClient;
   connection: "unconfigured" | "enabled" | "paused" | "cleanup_pending";
   last_report_ms: number | null;
   plugin_version: string | null;
   error: string | null;
+  caps: AgentCaps;
 }
 
 export const liveSessionQueryKey = ["live-client-sessions"] as const;

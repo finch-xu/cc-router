@@ -1,3 +1,4 @@
+import type { AgentClient } from "@/hooks/useAgentMonitor";
 // 与 Rust 后端 DTO 对齐的类型定义。
 // 约定：Rust 侧 serde 使用 serde(rename_all = "snake_case") 序列化。
 
@@ -1307,7 +1308,7 @@ export interface RequestSummary {
   error: string | null;
   /** null = 迁移 030 之前写入的老记录, 没有用途信息 */
   purpose: RequestPurpose | null;
-  session: { client: "claude" | "codex"; id: string } | null;
+  session: { client: AgentClient; id: string } | null;
   /** 同一次入站请求的所有尝试共用; 老记录为 null */
   trace_id: string | null;
 }

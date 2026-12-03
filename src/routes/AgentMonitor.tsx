@@ -2,13 +2,9 @@ import { useState } from "react";
 import { Navigate } from "react-router";
 import { ChevronDown, Ellipsis } from "lucide-react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import ClaudeCode from "@lobehub/icons/es/ClaudeCode";
-import Codex from "@lobehub/icons/es/Codex";
 import { useT } from "@/i18n";
 import { isTauriHost, runtime } from "@/runtime";
-import { agentNames, useAgentMonitor, useAgentMonitorBusy, useAgentVersion, useConfigureAgentMonitor } from "@/hooks/useAgentMonitor";
-
-const agentIcons = { claude: ClaudeCode.Color, codex: Codex };
+import { AGENTS, useAgentMonitor, useAgentMonitorBusy, useAgentVersion, useConfigureAgentMonitor } from "@/hooks/useAgentMonitor";
 
 export function AgentMonitorPage() {
   return isTauriHost ? <DesktopAgentMonitor /> : <Navigate to="/live-routing" replace />;
@@ -48,8 +44,7 @@ function AgentRow({ row, configure, mutating }: {
   const { t } = useT();
   const [open, setOpen] = useState(false);
   const version = useAgentVersion(row.client, open);
-  const name = agentNames[row.client];
-  const Icon = agentIcons[row.client];
+  const { name, icon: Icon } = AGENTS[row.client];
   const enabled = row.connection === "enabled";
   const unconfigured = row.connection === "unconfigured";
   const cleanup = row.connection === "cleanup_pending";
@@ -104,7 +99,7 @@ function AgentRow({ row, configure, mutating }: {
           )}
         </div>
       </div>
-      {waiting && <p className="agent-monitor-note">{t(row.client === "codex" ? "agentMonitor.codexSetup" : "agentMonitor.claudeSetup")}</p>}
+      {waiting && <p className="agent-monitor-note">{t(`agentMonitor.setup.${row.client}`)}</p>}
       {error && <p role="alert" className="agent-monitor-error">{error}</p>}
       <div id={detailsId} hidden={!open} className="agent-monitor-details">
         <dl>

@@ -3,11 +3,11 @@
  * 只有桌面端有这个接口 (网页界面里是拒绝桩), 网页端返回空表, 事件流退回显示会话短 id。
  */
 import { useQuery } from "@tanstack/react-query";
-import { liveSessionQueryKey } from "@/hooks/useAgentMonitor";
+import { liveSessionQueryKey, type AgentClient } from "@/hooks/useAgentMonitor";
 import { isTauriHost, runtime } from "@/runtime";
 
 interface RawSession {
-  client: "claude" | "codex";
+  client: AgentClient;
   id: string;
   cwd: string | null;
   agents: { id: string; kind: string | null; running: boolean }[];
