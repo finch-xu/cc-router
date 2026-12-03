@@ -36,6 +36,7 @@ export const CLIENT_TOOLS: ClientToolMeta[] = [
   { id: "zed", i18nKey: "clientTool.zed", icon: Box },
   { id: "cursor", i18nKey: "clientTool.cursor", icon: Cursor as IconVariant },
   { id: "opencode", i18nKey: "clientTool.opencode", icon: OpenCode as IconVariant },
+  { id: "pi", i18nKey: "clientTool.pi", icon: Box },
   { id: "anthropic-sdk-python", i18nKey: "clientTool.anthropicSdkPython", icon: Anthropic as IconVariant },
   { id: "anthropic-sdk-js", i18nKey: "clientTool.anthropicSdkJs", icon: Anthropic as IconVariant },
   { id: "openai-sdk-python", i18nKey: "clientTool.openaiSdkPython", icon: OpenAI as IconVariant },

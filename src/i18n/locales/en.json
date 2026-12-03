@@ -698,6 +698,7 @@
   "clientTool.zed": "Zed",
   "clientTool.cursor": "Cursor",
   "clientTool.opencode": "OpenCode",
+  "clientTool.pi": "Pi",
   "clientTool.anthropicSdkPython": "Anthropic Python SDK",
   "clientTool.anthropicSdkJs": "Anthropic JS SDK",
   "clientTool.openaiSdkPython": "OpenAI Python SDK",

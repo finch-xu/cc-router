@@ -37,6 +37,7 @@ pub const SUPPORTED_TOOLS: &[&str] = &[
     "zed",
     "cursor",
     "opencode",
+    "pi",
     "anthropic-sdk-python",
     "anthropic-sdk-js",
     "openai-sdk-python",
@@ -359,6 +360,12 @@ fn classify(ua: Option<&str>, headers: &HeaderMap) -> (Option<&'static str>, Opt
         return (Some("opencode"), ver);
     }
 
+    // 6b. Pi coding agent: `pi/<ver> (<os>; <runtime>; <arch>)`, or just `pi` in short mode.
+    // Match the leading product token only, so `openapi/1.0` or `my-pi/2` are not Pi.
+    if ua_lower == "pi" || ua_lower.starts_with("pi/") {
+        return (Some("pi"), ua.and_then(|u| extract_version_after(u, "pi/")));
+    }
+
     // 7. Cursor 编辑器
     if ua_lower.contains("cursor/") {
         let ver = ua.and_then(|u| {
@@ -614,6 +621,17 @@ mod tests {
         let info = identify(&h(&[("user-agent", "opencode/0.4.0")]));
         assert_eq!(info.tool, Some("opencode"));
         assert_eq!(info.version.as_deref(), Some("0.4.0"));
+    }
+
+    #[test]
+    fn pi_agent() {
+        let info = identify(&h(&[("user-agent", "pi/1.7.0 (linux; node/v24.11.0; x64)")]));
+        assert_eq!(info.tool, Some("pi"));
+        assert_eq!(info.version.as_deref(), Some("1.7.0"));
+        assert_eq!(identify(&h(&[("user-agent", "pi")])).tool, Some("pi"));
+        // Other products that merely contain "pi/" are not Pi.
+        assert_ne!(identify(&h(&[("user-agent", "openapi/1.0")])).tool, Some("pi"));
+        assert_ne!(identify(&h(&[("user-agent", "my-pi/2.0")])).tool, Some("pi"));
     }
 
     #[test]
@@ -908,7 +926,7 @@ mod tests {
         // 防呆: 若新增 classify 返回值忘记加进 SUPPORTED_TOOLS, 这条不会失败 (静态保证不了),
         // 但可以反向校验 SUPPORTED_TOOLS 里每个值至少有一个 fixture 能命中——靠人工或独立 lint 工具.
         // 这里仅断言常量数量, 改动时 force review.
-        assert_eq!(SUPPORTED_TOOLS.len(), 44);
+        assert_eq!(SUPPORTED_TOOLS.len(), 45);
     }
 
     #[test]

@@ -785,6 +785,7 @@ export type ClientToolId =
   | "zed"
   | "cursor"
   | "opencode"
+  | "pi"
   | "anthropic-sdk-python"
   | "anthropic-sdk-js"
   | "openai-sdk-python"
