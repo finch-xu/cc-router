@@ -178,7 +178,7 @@ pub async fn dispatch_oauth_attempt(
 
     // 4. 发送 (强制 streaming 上游, 因为 ChatGPT 后端拒绝非流式)
     capture.request = crate::proxy::header_log::capture_untagged(&headers, log_headers, &[access_token.as_str()]);
-    let (send_result, net) = upstream::send_timed(http_client, &url, body_bytes, headers, true).await;
+    let (send_result, net) = upstream::send_timed_dumped(http_client, &url, body_bytes, headers, true, capture.dump.as_ref()).await;
     capture.net = Some(net);
 
     let upstream_response = match send_result {
@@ -881,7 +881,7 @@ pub async fn dispatch_kiro_attempt(
 
     // 4. 发送 (Kiro 后端响应总是 Event Stream)
     capture.request = crate::proxy::header_log::capture_untagged(&headers, log_headers, &[access_token.as_str()]);
-    let (send_result, net) = upstream::send_timed(http_client, &url, body_bytes, headers, true).await;
+    let (send_result, net) = upstream::send_timed_dumped(http_client, &url, body_bytes, headers, true, capture.dump.as_ref()).await;
     capture.net = Some(net);
     let upstream_response = match send_result {
         Ok(r) => {

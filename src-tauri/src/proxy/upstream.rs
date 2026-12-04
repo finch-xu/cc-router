@@ -107,6 +107,43 @@ pub async fn send_timed(
     .await
 }
 
+/// [`send_timed`] + 调试落盘: 出站请求体与上游响应体 (流式 = 原始字节流, 被消费完或丢弃时落盘;
+/// 非流式 = 原始文本) 各落一份。`dump` 为 None 时与 [`send_timed`] 完全相同。
+pub async fn send_timed_dumped(
+    client: &reqwest::Client,
+    url: &str,
+    body: Vec<u8>,
+    headers: ReqHeaderMap,
+    is_streaming: bool,
+    dump: Option<&crate::observability::body_dump::DumpTarget>,
+) -> (Result<UpstreamResponse, UpstreamError>, crate::proxy::net_timing::NetTiming) {
+    use crate::observability::body_dump::BodyDumpKind;
+    let Some(dump) = dump else {
+        return send_timed(client, url, body, headers, is_streaming).await;
+    };
+    dump.send(BodyDumpKind::UpstreamRequest, body.clone());
+    let (result, net) = crate::proxy::net_timing::measure(
+        url,
+        is_streaming,
+        send_inner_keep_text(client, url, body, headers, is_streaming, true),
+    )
+    .await;
+    let result = result.map(|resp| match resp {
+        UpstreamResponse::Streaming { status, headers, stream } => UpstreamResponse::Streaming {
+            status,
+            headers,
+            stream: Box::pin(dump.tee(stream)),
+        },
+        UpstreamResponse::NonStreaming { status, headers, body, body_text } => {
+            dump.send(BodyDumpKind::UpstreamResponse, body_text.clone().unwrap_or_default().into_bytes());
+            // 保持 body_text 只在非 2xx 时填充的约定
+            let body_text = if status.is_success() { None } else { body_text };
+            UpstreamResponse::NonStreaming { status, headers, body, body_text }
+        }
+    });
+    (result, net)
+}
+
 async fn send_inner(
     client: &reqwest::Client,
     url: &str,
@@ -114,17 +151,30 @@ async fn send_inner(
     headers: ReqHeaderMap,
     is_streaming: bool,
 ) -> (Result<UpstreamResponse, UpstreamError>, crate::proxy::net_timing::ResponseConn) {
+    send_inner_keep_text(client, url, body, headers, is_streaming, false).await
+}
+
+async fn send_inner_keep_text(
+    client: &reqwest::Client,
+    url: &str,
+    body: Vec<u8>,
+    headers: ReqHeaderMap,
+    is_streaming: bool,
+    keep_text: bool,
+) -> (Result<UpstreamResponse, UpstreamError>, crate::proxy::net_timing::ResponseConn) {
     let resp = match client.post(url).headers(headers).body(body).send().await {
         Ok(r) => r,
         Err(e) => return (Err(e.into()), Default::default()),
     };
     let conn = crate::proxy::net_timing::response_conn(&resp, std::time::Instant::now());
-    (read_response(resp, is_streaming).await, conn)
+    (read_response(resp, is_streaming, keep_text).await, conn)
 }
 
+/// `keep_text`: 成功响应也保留原始文本 (调试落盘用, 由 [`send_timed_dumped`] 取走后再清掉)。
 async fn read_response(
     resp: reqwest::Response,
     is_streaming: bool,
+    keep_text: bool,
 ) -> Result<UpstreamResponse, UpstreamError> {
 
     let status = StatusCode::from_u16(resp.status().as_u16())
@@ -142,7 +192,7 @@ async fn read_response(
         let text = resp.text().await?;
         let body = serde_json::from_str::<Value>(&text)
             .unwrap_or_else(|_| serde_json::json!({ "raw": text.clone() }));
-        let body_text = if status.is_success() { None } else { Some(text) };
+        let body_text = if status.is_success() && !keep_text { None } else { Some(text) };
         Ok(UpstreamResponse::NonStreaming {
             status,
             headers: resp_headers,
@@ -188,6 +238,26 @@ mod tests {
 
     /// issue #59: a stream that keeps producing data must outlive the idle limit —
     /// only silence ends it, not total duration.
+    #[tokio::test]
+    async fn dumped_send_writes_request_and_raw_success_body() {
+        use crate::observability::body_dump::{BodyDumpEntry, BodyDumpKind, DumpTarget};
+        let url = serve_once(|mut sock| async move {
+            sock.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 11\r\nconnection: close\r\n\r\n{\"ok\":true}").await.unwrap();
+        })
+        .await;
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<BodyDumpEntry>(8);
+        let target = DumpTarget::new(tx, uuid::Uuid::new_v4());
+        let client = build_client(Duration::from_secs(5)).unwrap();
+        let (resp, _) = send_timed_dumped(&client, &url, b"{\"q\":1}".to_vec(), ReqHeaderMap::new(), false, Some(&target)).await;
+        let UpstreamResponse::NonStreaming { body_text, body, .. } = resp.unwrap() else { panic!("expected non-streaming") };
+        assert_eq!(body_text, None, "success keeps the body_text-only-on-error contract");
+        assert_eq!(body["ok"], true);
+        let req = rx.try_recv().unwrap();
+        assert_eq!((req.kind, req.body.as_slice()), (BodyDumpKind::UpstreamRequest, &b"{\"q\":1}"[..]));
+        let rsp = rx.try_recv().unwrap();
+        assert_eq!((rsp.kind, rsp.body.as_slice()), (BodyDumpKind::UpstreamResponse, &b"{\"ok\":true}"[..]));
+    }
+
     #[tokio::test]
     async fn steady_stream_outlives_the_idle_limit() {
         let url = serve_once(|mut sock| async move {

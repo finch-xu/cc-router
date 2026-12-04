@@ -557,6 +557,7 @@ pub async fn dispatch(
 
             emit_attempt_started(state, sub_id, vm_name.clone(), ctx);
             let mut upstream_capture = crate::proxy::header_log::UpstreamHeaderCapture::default();
+            upstream_capture.dump = attempt_dump(state, attempt_id, client_bytes_cached.as_deref(), ctx, true);
             let dispatch_res = oauth_dispatch::dispatch_oauth_attempt(
                 &state.http_client,
                 state.chatgpt_oauth.clone(),
@@ -692,6 +693,7 @@ pub async fn dispatch(
             kiro_body["model"] = Value::String(real_model.clone());
             emit_attempt_started(state, sub_id, vm_name.clone(), ctx);
             let mut upstream_capture = crate::proxy::header_log::UpstreamHeaderCapture::default();
+            upstream_capture.dump = attempt_dump(state, attempt_id, client_bytes_cached.as_deref(), ctx, true);
             let dispatch_res = oauth_dispatch::dispatch_kiro_attempt(
                 &state.http_client,
                 state.kiro_oauth.clone(),
@@ -834,6 +836,7 @@ pub async fn dispatch(
 
             emit_attempt_started(state, sub_id, vm_name.clone(), ctx);
             let mut upstream_capture = crate::proxy::header_log::UpstreamHeaderCapture::default();
+            upstream_capture.dump = attempt_dump(state, attempt_id, client_bytes_cached.as_deref(), ctx, true);
             let dispatch_res = gemini_dispatch::dispatch_gemini_attempt(
                 &state.http_client,
                 auth_header_value.clone(),
@@ -986,6 +989,8 @@ pub async fn dispatch(
 
             emit_attempt_started(state, sub_id, vm_name.clone(), ctx);
             let mut upstream_capture = crate::proxy::header_log::UpstreamHeaderCapture::default();
+            // 这条 dispatch 自己落客户端体与出站 / 响应体, 这里只补翻译前的入站体。
+            let _ = attempt_dump(state, attempt_id, client_bytes_cached.as_deref(), ctx, false);
             let dispatch_res = gemini_interactions_dispatch::dispatch_gemini_interactions_attempt(
                 &state.http_client,
                 auth_header_value.clone(),
@@ -1147,6 +1152,7 @@ pub async fn dispatch(
 
             emit_attempt_started(state, sub_id, vm_name.clone(), ctx);
             let mut upstream_capture = crate::proxy::header_log::UpstreamHeaderCapture::default();
+            upstream_capture.dump = attempt_dump(state, attempt_id, client_bytes_cached.as_deref(), ctx, true);
             let dispatch_res = openai_responses_dispatch::dispatch_openai_responses_attempt(
                 &state.http_client,
                 api_key_raw.clone(),
@@ -1296,6 +1302,7 @@ pub async fn dispatch(
 
             emit_attempt_started(state, sub_id, vm_name.clone(), ctx);
             let mut upstream_capture = crate::proxy::header_log::UpstreamHeaderCapture::default();
+            upstream_capture.dump = attempt_dump(state, attempt_id, client_bytes_cached.as_deref(), ctx, true);
             let dispatch_res =
                 openai_chat_completions_dispatch::dispatch_openai_chat_completions_attempt(
                     &state.http_client,
@@ -1491,13 +1498,7 @@ pub async fn dispatch(
         // 调试模式: 把客户端原始请求体 + cc-router 改写后的出站请求体写盘.
         // channel 满时 try_send 失败也不影响主路径.
         if debug_mode {
-            if let Some(client_bytes) = client_bytes_cached.as_ref() {
-                let _ = state.body_dump_tx.try_send(BodyDumpEntry::new(
-                    attempt_id,
-                    BodyDumpKind::Client,
-                    client_bytes.clone(),
-                ));
-            }
+            let _ = attempt_dump(state, attempt_id, client_bytes_cached.as_deref(), ctx, true);
             let _ = state.body_dump_tx.try_send(BodyDumpEntry::new(
                 attempt_id,
                 BodyDumpKind::UpstreamRequest,
@@ -1537,6 +1538,8 @@ pub async fn dispatch(
             ),
             response: None,
             net: None,
+            // 透传路径自己落盘 (上方与 sse::stream_response), 不经这里
+            dump: None,
         };
         let (upstream_result, net) = upstream::send_timed(
             &state.http_client,
@@ -2110,6 +2113,28 @@ fn build_non_streaming_response(
 }
 
 
+
+
+/// 调试落盘 (debug_mode 开时 `client_bytes` 才是 Some): 本 attempt 的翻译前入站体 (若有) 与
+/// 客户端 Anthropic 形态请求体 (`include_client`) 用 attempt_id 落盘, 并返回给翻译类 dispatch
+/// 经 `UpstreamHeaderCapture::dump` 落出站 / 响应体用的目标。
+fn attempt_dump(
+    state: &AppState,
+    attempt_id: Uuid,
+    client_bytes: Option<&[u8]>,
+    ctx: &ClientContext,
+    include_client: bool,
+) -> Option<crate::observability::body_dump::DumpTarget> {
+    let client_bytes = client_bytes?;
+    let target = crate::observability::body_dump::DumpTarget::new(state.body_dump_tx.clone(), attempt_id);
+    if let Some((kind, raw)) = ctx.inbound_body_dump.as_ref() {
+        target.send(*kind, raw.to_vec());
+    }
+    if include_client {
+        target.send(BodyDumpKind::Client, client_bytes.to_vec());
+    }
+    Some(target)
+}
 
 #[cfg(test)]
 mod tests {
