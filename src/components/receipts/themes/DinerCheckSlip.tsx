@@ -11,6 +11,7 @@ import {
   type ThemeSlipProps,
   useTok,
 } from "./shared";
+import { ThemeCost } from "../CostSummary";
 
 const PAPER = "#f3f6e9";
 const RED = "#8c2f22";
@@ -121,6 +122,7 @@ export function DinerCheckSlip({ dto, port, sched }: ThemeSlipProps) {
             {tok(totalTokensOf(g))}
           </span>
         </div>
+        <ThemeCost dto={dto} muted={PRINT} />
       </div>
 
       <div style={{ textAlign: "center", marginTop: 14 }}>

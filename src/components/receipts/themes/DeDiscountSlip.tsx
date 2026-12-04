@@ -18,6 +18,7 @@ import {
   useTok,
   FooterCode,
 } from "./shared";
+import { ThemeCost } from "../CostSummary";
 
 const INK = "#111111";
 const MUTED = "#555555";
@@ -119,6 +120,7 @@ export function DeDiscountSlip({ dto, port }: ThemeSlipProps) {
         Cache-Schreiben {tok(g.cache_creation_tokens)} &#183; Cache-Lesen{" "}
         {tok(g.cache_read_tokens)}
       </div>
+      <ThemeCost dto={dto} muted={SOFT} />
 
       <div style={{ borderTop: "1px dashed #999999", margin: "8px 0" }} />
 

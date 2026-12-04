@@ -91,6 +91,8 @@ export function ReceiptsPage() {
     groupMode: "virtual_model",
     // 默认条形码: 二维码分享到部分平台会被检测并屏蔽
     footerCodeStyle: "barcode",
+    showCost: true,
+    showUnitPrice: false,
   });
   const [selectedSubs, setSelectedSubs] = useState<Set<string>>(new Set());
   const [selectedProviders, setSelectedProviders] = useState<Set<string>>(new Set());

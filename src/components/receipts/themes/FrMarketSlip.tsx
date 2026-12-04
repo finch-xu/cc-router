@@ -15,6 +15,7 @@ import {
   useTok,
   FooterCode,
 } from "./shared";
+import { ThemeCost } from "../CostSummary";
 
 const INK = "#23418f";
 const PAPER = "#fbf6e9";
@@ -96,6 +97,7 @@ export function FrMarketSlip({ dto, port }: ThemeSlipProps) {
         dont cache &#233;crit {tok(g.cache_creation_tokens)} &#183; lu{" "}
         {tok(g.cache_read_tokens)}
       </div>
+      <ThemeCost dto={dto} muted={INK} style={{ opacity: 0.9 }} />
 
       <div style={{ border: `1px dashed ${INK}`, borderRadius: 2, padding: "8px 10px", marginTop: 10 }}>
         <div style={{ fontWeight: 700, fontSize: 11, letterSpacing: 2, textAlign: "center" }}>

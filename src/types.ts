@@ -1179,6 +1179,19 @@ export interface ReceiptSubItemDto {
   totals: ReceiptTotalsDto;
   /** 按当前价格表估算 (没有计价插件 / 没有匹配价格时没有) */
   cost?: CostLine;
+  /** 命中的单价 (与 cost 同一条价格规则, `plugins/pricing.rs::UnitPrice`) */
+  price?: UnitPrice;
+}
+
+/** 每 `per` 个 token 的单价; 缓存读 / 写没写时已按输入价补齐 */
+export interface UnitPrice {
+  currency: string;
+  per: number;
+  input: number;
+  output: number;
+  cache_read: number;
+  cache_write: number;
+  source: PricingSource;
 }
 
 export interface ReceiptVirtualModelItemDto {

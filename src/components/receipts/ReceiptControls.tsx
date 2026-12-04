@@ -270,6 +270,20 @@ export function ReceiptControls({
             desc={t("receipts.controls.display.compactTokensDesc")}
             onChange={(v) => onOptionsChange({ ...options, compactTokens: v })}
           />
+          <CheckboxRow
+            checked={options.showCost}
+            disabled={false}
+            label={t("receipts.controls.display.showCost")}
+            desc={t("receipts.controls.display.showCostDesc")}
+            onChange={(v) => onOptionsChange({ ...options, showCost: v })}
+          />
+          <CheckboxRow
+            checked={options.showUnitPrice}
+            disabled={false}
+            label={t("receipts.controls.display.showUnitPrice")}
+            desc={t("receipts.controls.display.showUnitPriceDesc")}
+            onChange={(v) => onOptionsChange({ ...options, showUnitPrice: v })}
+          />
         </div>
       </Section>
 

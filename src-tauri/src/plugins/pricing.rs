@@ -88,6 +88,32 @@ pub fn cost_of(
     })
 }
 
+/// 一个 (厂商, 模型) 命中的单价 (每 `per` 个 token, 该币种)。缓存读 / 写没写时插件解析已按输入价补齐。
+/// 与 [`cost_of`] 走同一次 [`PricingRegistry::lookup`], 所以单价与费用不会出自不同规则。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct UnitPrice {
+    pub currency: String,
+    pub per: f64,
+    pub input: f64,
+    pub output: f64,
+    pub cache_read: f64,
+    pub cache_write: f64,
+    pub source: PricingSource,
+}
+
+pub fn price_of(registry: &PricingRegistry, provider: &str, model: &str) -> Option<UnitPrice> {
+    let m = registry.lookup(provider, model)?;
+    Some(UnitPrice {
+        currency: m.table.currency.clone(),
+        per: m.table.per,
+        input: m.rule.input,
+        output: m.rule.output,
+        cache_read: m.rule.cache_read,
+        cache_write: m.rule.cache_write,
+        source: m.source.clone(),
+    })
+}
+
 /// 每个订阅的 (鉴权类型, 包月 / 按量), 算费用时用。订阅已删就不在表里 (按原值、按量算)。
 pub async fn subscription_contexts(
     state: &crate::state::AppState,
@@ -144,6 +170,20 @@ mod tests {
         assert_eq!(reg.lookup("x", "m1").unwrap().source.plugin_id, "mine");
         assert_eq!(reg.lookup("x", "m2").unwrap().source.plugin_id, "community-a");
         assert!(reg.lookup("x", "m3").is_none());
+    }
+
+    #[test]
+    fn unit_price_comes_from_the_same_rule_as_the_cost() {
+        let reg = PricingRegistry::new(vec![
+            (src("low"), table("USD", r#"{"provider":"*","model":"m","input":1,"output":2}"#), 0),
+            (src("high"), table("CNY", r#"{"provider":"*","model":"m","input":3,"output":4,"cache_read":0.5}"#), 10),
+        ]);
+        let p = price_of(&reg, "x", "m").unwrap();
+        assert_eq!((p.currency.as_str(), p.input, p.output, p.cache_read), ("CNY", 3.0, 4.0, 0.5));
+        assert_eq!(p.cache_write, 3.0, "unset cache price falls back to the input price");
+        assert_eq!(p.per, 1_000_000.0);
+        assert_eq!(p.source.plugin_id, "high");
+        assert!(price_of(&reg, "x", "nope").is_none());
     }
 
     #[test]

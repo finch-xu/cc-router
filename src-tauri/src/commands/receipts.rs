@@ -103,6 +103,9 @@ pub struct ReceiptSubItemDto {
     /// 按当前价格表估算的费用 (没有计价插件 / 没有匹配的价格 → None)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost: Option<crate::plugins::pricing::CostLine>,
+    /// 命中的单价 (与 `cost` 同一条价格规则); 没有匹配 → None
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub price: Option<crate::plugins::pricing::UnitPrice>,
 }
 
 #[derive(Debug, Serialize)]
@@ -252,6 +255,7 @@ pub async fn get_receipt_summary(
                 cache_write: n(totals.cache_creation_tokens),
             },
         );
+        let price = crate::plugins::pricing::price_of(&pricing, &provider_id, &real_model_name);
         let sub_item = ReceiptSubItemDto {
             subscription_id,
             subscription_display_name: r.try_get("subscription_display_name")?,
@@ -260,6 +264,7 @@ pub async fn get_receipt_summary(
             real_model_name,
             totals,
             cost,
+            price,
         };
         let vm: String = r.try_get("virtual_model_name")?;
         buckets.entry(vm).or_default().push(sub_item);

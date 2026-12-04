@@ -3,8 +3,8 @@
  * 内部 `ReceiptDto` 改了只改这个映射; 字段表**只增不删** (删改要升 RECEIPT_API)。
  * 时间一律 UTC, 与内置小票一致。零依赖 (社区 CI 用 FIELD_PATHS 检查模板引用的字段)。
  */
-import type { CostTotals, ReceiptDto, ReceiptTotalsDto } from "../../types";
-import { addCost, EMPTY_COST, equivalentParts, formatMoney, spendParts } from "../../lib/cost";
+import type { CostTotals, ReceiptDto, ReceiptTotalsDto, UnitPrice } from "../../types";
+import { addCost, EMPTY_COST, equivalentParts, formatMoney, formatUnitPrice, spendParts } from "../../lib/cost";
 
 export const RECEIPT_API = 1;
 
@@ -41,6 +41,10 @@ export interface ReceiptOptions {
   groupMode: ReceiptGroupMode;
   /** <ccr-qr> 实际画成什么: 二维码在部分平台分享时会被屏蔽, 默认条形码 */
   code: "qr" | "barcode";
+  /** 关掉时 cost.* / subtotalCost / line.cost 一律为空 (cost.has = false) */
+  showCost: boolean;
+  /** 打开时 line.price / line.priceCache 才有值 (line.hasPrice); 小票常被晒出去, 默认关 */
+  showUnitPrice: boolean;
 }
 export const DEFAULT_RECEIPT_OPTIONS: ReceiptOptions = {
   compact: true,
@@ -48,6 +52,8 @@ export const DEFAULT_RECEIPT_OPTIONS: ReceiptOptions = {
   showRequests: true,
   groupMode: "virtual_model",
   code: "barcode",
+  showCost: true,
+  showUnitPrice: false,
 };
 
 const ZERO: ReceiptTotalsDto = { request_count: 0, input_tokens: 0, output_tokens: 0, cache_creation_tokens: 0, cache_read_tokens: 0 };
@@ -86,7 +92,7 @@ export interface ReceiptContext {
   deletedLabel: string;
 }
 
-type Line = { model: string; provider: string; subscription: string; deleted: boolean; t: ReceiptTotalsDto; c: CostTotals };
+type Line = { model: string; provider: string; subscription: string; deleted: boolean; t: ReceiptTotalsDto; c: CostTotals; p?: UnitPrice };
 type Group = { key: string; name: string; lines: Line[]; subtotal: ReceiptTotalsDto; cost: CostTotals };
 
 /** 一行 / 一组的费用文字: 真实花费在前, 包月订阅的「等价按量费用」带 ≈; 没有价格为空串 */
@@ -107,7 +113,7 @@ function groupsOf(dto: ReceiptDto, ctx: ReceiptContext, mode: ReceiptGroupMode):
       name: it.virtual_model_name.toUpperCase(),
       subtotal: it.subtotal,
       cost: it.sub_items.reduce((acc, s) => addCost(acc, s.cost), EMPTY_COST),
-      lines: it.sub_items.map((s) => ({ model: s.real_model_name, provider: s.provider_display_name, subscription: subName(s), deleted: s.subscription_display_name == null, t: s.totals, c: addCost(EMPTY_COST, s.cost) })),
+      lines: it.sub_items.map((s) => ({ model: s.real_model_name, provider: s.provider_display_name, subscription: subName(s), deleted: s.subscription_display_name == null, t: s.totals, c: addCost(EMPTY_COST, s.cost), p: s.price })),
     }));
   }
   if (mode === "subscription") {
@@ -124,7 +130,7 @@ function groupsOf(dto: ReceiptDto, ctx: ReceiptContext, mode: ReceiptGroupMode):
       if (l) {
         l.t = add(l.t, s.totals);
         l.c = addCost(l.c, s.cost);
-      } else g.models.set(s.real_model_name, { model: s.real_model_name, provider: s.provider_display_name, subscription: subName(s), deleted: s.subscription_display_name == null, t: s.totals, c: addCost(EMPTY_COST, s.cost) });
+      } else g.models.set(s.real_model_name, { model: s.real_model_name, provider: s.provider_display_name, subscription: subName(s), deleted: s.subscription_display_name == null, t: s.totals, c: addCost(EMPTY_COST, s.cost), p: s.price });
     }
     return [...map.values()]
       .map(({ models, ...g }) => ({ ...g, lines: [...models.values()].sort(byTokens) }))
@@ -142,7 +148,7 @@ function groupsOf(dto: ReceiptDto, ctx: ReceiptContext, mode: ReceiptGroupMode):
     if (b) {
       b.t = add(b.t, s.totals);
       b.c = addCost(b.c, s.cost);
-    } else byModel.set(s.real_model_name, { model: s.real_model_name, provider: "", subscription: "", deleted: false, t: s.totals, c: addCost(EMPTY_COST, s.cost) });
+    } else byModel.set(s.real_model_name, { model: s.real_model_name, provider: "", subscription: "", deleted: false, t: s.totals, c: addCost(EMPTY_COST, s.cost), p: s.price });
   }
   const total = subs.reduce((acc, s) => add(acc, s.totals), ZERO);
   const cost = subs.reduce((acc, s) => addCost(acc, s.cost), EMPTY_COST);
@@ -153,6 +159,7 @@ function groupsOf(dto: ReceiptDto, ctx: ReceiptContext, mode: ReceiptGroupMode):
 }
 
 export function receiptData(dto: ReceiptDto, ctx: ReceiptContext, opts: ReceiptOptions = DEFAULT_RECEIPT_OPTIONS) {
+  const showCost = opts.showCost && dto.cost_totals !== undefined;
   return {
     receipt: {
       no: dto.slip_no,
@@ -169,21 +176,23 @@ export function receiptData(dto: ReceiptDto, ctx: ReceiptContext, opts: ReceiptO
       showCache: opts.showCache,
       showRequests: opts.showRequests,
       groupMode: opts.groupMode,
+      showCost: opts.showCost,
+      showUnitPrice: opts.showUnitPrice,
       byVirtualModel: opts.groupMode === "virtual_model",
       bySubscription: opts.groupMode === "subscription",
       totalsOnly: opts.groupMode === "totals_only",
     },
     total: totals(dto.grand_total, opts),
     // 计价插件 (设计 §5): 没有启用的计价插件时 has = false, 模板用 {{#if cost.has}} 包住费用行即可
-    cost: costFields(dto.cost_totals),
+    cost: costFields(opts.showCost ? dto.cost_totals : undefined),
     groups: groupsOf(dto, ctx, opts.groupMode).map((g) => ({
       key: g.key,
       name: g.name,
       empty: g.lines.length === 0,
       multi: g.lines.length > 1,
       subtotal: totals(g.subtotal, opts),
-      subtotalCost: dto.cost_totals ? costText(g.cost) : "",
-      lines: g.lines.map(({ t, c, ...l }) => ({ ...l, ...totals(t, opts), cost: dto.cost_totals ? costText(c) : "" })),
+      subtotalCost: showCost ? costText(g.cost) : "",
+      lines: g.lines.map(({ t, c, p, ...l }) => ({ ...l, ...totals(t, opts), cost: showCost ? costText(c) : "", ...priceFields(opts.showUnitPrice ? p : undefined) })),
     })),
   };
 }
@@ -207,7 +216,14 @@ function costFields(t: CostTotals | undefined) {
   };
 }
 
+/** 行级单价 (每百万 token): price = 「输入 / 输出」, priceCache = 「缓存读 / 写」(与输入价相同时为空) */
+function priceFields(p: UnitPrice | undefined) {
+  const f = p ? formatUnitPrice(p) : { io: "", cache: "" };
+  return { hasPrice: p !== undefined, price: f.io, priceCache: f.cache };
+}
+
 const COST_KEYS = Object.keys(costFields(undefined));
+const PRICE_KEYS = Object.keys(priceFields(undefined));
 
 const TOTAL_KEYS = Object.keys(totals({ request_count: 0, input_tokens: 0, output_tokens: 0, cache_creation_tokens: 0, cache_read_tokens: 0 }));
 const STAMP_KEYS = Object.keys(stamp(0));
@@ -218,12 +234,12 @@ export const FIELD_PATHS: { top: string[]; group: string[]; line: string[] } = {
     "receipt", "receipt.no", "receipt.range", "receipt.version", "receipt.port", "receipt.site",
     ...["issued", "start", "end"].flatMap((k) => [`receipt.${k}`, ...STAMP_KEYS.map((s) => `receipt.${k}.${s}`)]),
     "total", ...TOTAL_KEYS.map((k) => `total.${k}`),
-    "options", ...["compact", "showCache", "showRequests", "groupMode", "byVirtualModel", "bySubscription", "totalsOnly"].map((k) => `options.${k}`),
+    "options", ...["compact", "showCache", "showRequests", "groupMode", "showCost", "showUnitPrice", "byVirtualModel", "bySubscription", "totalsOnly"].map((k) => `options.${k}`),
     "cost", ...COST_KEYS.map((k) => `cost.${k}`),
     "groups",
   ],
   group: ["key", "name", "empty", "multi", "subtotal", ...TOTAL_KEYS.map((k) => `subtotal.${k}`), "subtotalCost", "lines"],
-  line: ["model", "provider", "subscription", "deleted", ...TOTAL_KEYS, "cost"],
+  line: ["model", "provider", "subscription", "deleted", ...TOTAL_KEYS, "cost", ...PRICE_KEYS],
 };
 
 /** 安装预览 / 社区截图用的样例数据 */
@@ -234,6 +250,7 @@ export function sampleReceiptDto(): ReceiptDto {
   const now = Date.UTC(2026, 10, 22, 9, 30, 0);
   // 样例费用 (虚构): 让作者在安装预览里看到 cost.* 字段的效果
   const usd = (micros: number, equivalent = false) => ({ currency: "USD" as const, micros, equivalent, source: { plugin_id: "pricing-sample", version: "1.0.0" } });
+  const price = (input: number, output: number, cache_read: number, cache_write: number) => ({ currency: "USD", per: 1_000_000, input, output, cache_read, cache_write, source: { plugin_id: "pricing-sample", version: "1.0.0" } });
   return {
     range: "last7_days",
     range_start_ms: now - 7 * 86400_000,
@@ -246,7 +263,7 @@ export function sampleReceiptDto(): ReceiptDto {
         virtual_model_name: "model-opus",
         subtotal: t(412, 8_420_000, 1_230_000, 640_000, 31_200_000),
         sub_items: [
-          { subscription_id: "a", subscription_display_name: "Anthropic Main", provider_id: "anthropic", provider_display_name: "Anthropic", real_model_name: "claude-opus-4-7", totals: t(388, 8_010_000, 1_180_000, 610_000, 30_100_000), cost: usd(42_180_000) },
+          { subscription_id: "a", subscription_display_name: "Anthropic Main", provider_id: "anthropic", provider_display_name: "Anthropic", real_model_name: "claude-opus-4-7", totals: t(388, 8_010_000, 1_180_000, 610_000, 30_100_000), cost: usd(42_180_000), price: price(5, 25, 0.5, 6.25) },
           { subscription_id: "b", subscription_display_name: "DeepSeek", provider_id: "deepseek", provider_display_name: "DeepSeek", real_model_name: "deepseek-v4", totals: t(24, 410_000, 50_000, 30_000, 1_100_000), cost: usd(260_000) },
         ],
       },
@@ -261,7 +278,7 @@ export function sampleReceiptDto(): ReceiptDto {
         virtual_model_name: "model-haiku",
         subtotal: t(203, 610_000, 92_000, 0, 2_400_000),
         sub_items: [
-          { subscription_id: "a", subscription_display_name: "Anthropic Main", provider_id: "anthropic", provider_display_name: "Anthropic", real_model_name: "claude-haiku-4-5", totals: t(203, 610_000, 92_000, 0, 2_400_000), cost: usd(1_330_000) },
+          { subscription_id: "a", subscription_display_name: "Anthropic Main", provider_id: "anthropic", provider_display_name: "Anthropic", real_model_name: "claude-haiku-4-5", totals: t(203, 610_000, 92_000, 0, 2_400_000), cost: usd(1_330_000), price: price(1, 5, 0.1, 1.25) },
         ],
       },
     ],

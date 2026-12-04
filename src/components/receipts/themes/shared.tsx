@@ -52,14 +52,17 @@ export function utcParts(ms: number): UtcParts {
 // ===== 数字格式化 (德/法用逗号小数与本地千分位) =====
 
 /**
- * 小票页右侧对主题小票也生效的两项设置: 紧凑 token、底部识别码。
- * 其余设置 (聚合视图 / 缓存行 / 请求数 / 品牌 logo) 牵动版式, 内置主题是逐款设计的固定排版, 不跟随。
+ * 小票页右侧对主题小票也生效的设置: 紧凑 token、底部识别码、费用 / 单价 (费用区块是追加在合计下方的
+ * 独立块, 不改原有版式)。其余设置 (聚合视图 / 缓存行 / 请求数 / 品牌 logo) 牵动版式, 内置主题是逐款设计的
+ * 固定排版, 不跟随。
  */
 export interface SlipFormat {
   compact: boolean;
   code: "qr" | "barcode";
+  showCost: boolean;
+  showUnitPrice: boolean;
 }
-export const SlipFormatContext = createContext<SlipFormat>({ compact: true, code: "barcode" });
+export const SlipFormatContext = createContext<SlipFormat>({ compact: true, code: "barcode", showCost: true, showUnitPrice: false });
 
 /** token 数字格式化: 跟随「紧凑 token」设置; de / fr 用逗号小数与本地千分位 */
 export function useTok(style: "en" | "de" | "fr" = "en"): (n: number) => string {
