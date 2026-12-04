@@ -19,6 +19,7 @@ import {
   FooterCode,
 } from "./shared";
 import { ThemeCost } from "../CostSummary";
+import { ThemeTools } from "../ToolsSummary";
 
 const INK = "#111111";
 const MUTED = "#555555";
@@ -121,6 +122,7 @@ export function DeDiscountSlip({ dto, port }: ThemeSlipProps) {
         {tok(g.cache_read_tokens)}
       </div>
       <ThemeCost dto={dto} muted={SOFT} />
+      <ThemeTools dto={dto} muted={SOFT} />
 
       <div style={{ borderTop: "1px dashed #999999", margin: "8px 0" }} />
 

@@ -16,6 +16,7 @@ import {
   FooterCode,
 } from "./shared";
 import { ThemeCost } from "../CostSummary";
+import { ThemeTools } from "../ToolsSummary";
 
 const INK = "#141414";
 const MUTED = "#444444";
@@ -80,6 +81,7 @@ export function UsGrocerySlip({ dto, port }: ThemeSlipProps) {
       />
       <Between left="# ITEMS SOLD" right={fmtCountEn(g.request_count)} style={{ fontSize: 11, marginTop: 2 }} />
       <ThemeCost dto={dto} muted={MUTED} />
+      <ThemeTools dto={dto} muted={MUTED} />
 
       <div style={{ textAlign: "center", fontSize: 11, letterSpacing: 1, margin: "8px 0" }}>{STARS}</div>
 

@@ -61,8 +61,9 @@ export interface SlipFormat {
   code: "qr" | "barcode";
   showCost: boolean;
   showUnitPrice: boolean;
+  showTools: boolean;
 }
-export const SlipFormatContext = createContext<SlipFormat>({ compact: true, code: "barcode", showCost: true, showUnitPrice: false });
+export const SlipFormatContext = createContext<SlipFormat>({ compact: true, code: "barcode", showCost: true, showUnitPrice: false, showTools: true });
 
 /** token 数字格式化: 跟随「紧凑 token」设置; de / fr 用逗号小数与本地千分位 */
 export function useTok(style: "en" | "de" | "fr" = "en"): (n: number) => string {

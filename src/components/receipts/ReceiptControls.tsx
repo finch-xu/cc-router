@@ -284,6 +284,13 @@ export function ReceiptControls({
             desc={t("receipts.controls.display.showUnitPriceDesc")}
             onChange={(v) => onOptionsChange({ ...options, showUnitPrice: v })}
           />
+          <CheckboxRow
+            checked={options.showTools}
+            disabled={false}
+            label={t("receipts.controls.display.showTools")}
+            desc={t("receipts.controls.display.showToolsDesc")}
+            onChange={(v) => onOptionsChange({ ...options, showTools: v })}
+          />
         </div>
       </Section>
 

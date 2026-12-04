@@ -34,6 +34,7 @@ import { CarLabelSlip } from "./themes/CarLabelSlip";
 import { SlipFormatContext, type ThemeSlipProps } from "./themes/shared";
 import { PluginSlip } from "./PluginSlip";
 import { CostSummary, type CostLabels } from "./CostSummary";
+import { ToolsSummary } from "./ToolsSummary";
 import { formatCostLine } from "@/lib/cost";
 import { usePluginReceipt } from "@/plugins/receipt/apply";
 import { errorText } from "@/lib/errorText";
@@ -84,8 +85,9 @@ const PluginReceiptHost = forwardRef<HTMLDivElement, { pluginId: string; dto: Re
         code: options.footerCodeStyle,
         showCost: options.showCost,
         showUnitPrice: options.showUnitPrice,
+        showTools: options.showTools,
       }),
-      [options.compactTokens, options.showCacheTokens, options.showRequestCounts, options.groupMode, options.footerCodeStyle, options.showCost, options.showUnitPrice],
+      [options.compactTokens, options.showCacheTokens, options.showRequestCounts, options.groupMode, options.footerCodeStyle, options.showCost, options.showUnitPrice, options.showTools],
     );
     if (q.data) return <PluginSlip ref={ref} pluginId={pluginId} receipt={q.data.receipt} css={q.data.css} dto={dto} ctx={ctx} options={pluginOptions} />;
     return (
@@ -139,6 +141,8 @@ export interface ReceiptDisplayOptions {
   showCost: boolean;
   /** 显示单价表 (每百万 token); 小票常被晒出去, 默认关 */
   showUnitPrice: boolean;
+  /** 显示工具调用 (调用总数 + 调用最多的工具); 所有小票生效 */
+  showTools: boolean;
 }
 
 interface Props {
@@ -238,7 +242,7 @@ export const ReceiptSlip = forwardRef<HTMLDivElement, Props>(function ReceiptSli
       <div ref={ref} style={{ width: 360 }}>
         {/* 主题小票只跟随不牵动版式的设置: 紧凑 token、底部识别码、费用 / 单价 (追加在合计下方) */}
         <SlipFormatContext.Provider
-          value={{ compact: options.compactTokens, code: options.footerCodeStyle, showCost: options.showCost, showUnitPrice: options.showUnitPrice }}
+          value={{ compact: options.compactTokens, code: options.footerCodeStyle, showCost: options.showCost, showUnitPrice: options.showUnitPrice, showTools: options.showTools }}
         >
           <Slip dto={dto} port={port} sched={sched} />
         </SlipFormatContext.Provider>
@@ -391,6 +395,17 @@ export const ReceiptSlip = forwardRef<HTMLDivElement, Props>(function ReceiptSli
         showCost={options.showCost}
         showUnitPrice={options.showUnitPrice}
         labels={costLabels}
+        muted={palette.muted}
+        style={{ marginTop: 8, fontSize: 12 }}
+      />
+      <ToolsSummary
+        dto={dto}
+        show={options.showTools}
+        labels={{
+          title: t("receipts.slip.tools.title"),
+          requests: t("receipts.slip.tools.requests"),
+          other: t("receipts.slip.tools.other"),
+        }}
         muted={palette.muted}
         style={{ marginTop: 8, fontSize: 12 }}
       />

@@ -45,6 +45,8 @@ export interface ReceiptOptions {
   showCost: boolean;
   /** 打开时 line.price / line.priceCache 才有值 (line.hasPrice); 小票常被晒出去, 默认关 */
   showUnitPrice: boolean;
+  /** 关掉时 tools.has = false */
+  showTools: boolean;
 }
 export const DEFAULT_RECEIPT_OPTIONS: ReceiptOptions = {
   compact: true,
@@ -54,6 +56,7 @@ export const DEFAULT_RECEIPT_OPTIONS: ReceiptOptions = {
   code: "barcode",
   showCost: true,
   showUnitPrice: false,
+  showTools: true,
 };
 
 const ZERO: ReceiptTotalsDto = { request_count: 0, input_tokens: 0, output_tokens: 0, cache_creation_tokens: 0, cache_read_tokens: 0 };
@@ -178,6 +181,7 @@ export function receiptData(dto: ReceiptDto, ctx: ReceiptContext, opts: ReceiptO
       groupMode: opts.groupMode,
       showCost: opts.showCost,
       showUnitPrice: opts.showUnitPrice,
+      showTools: opts.showTools,
       byVirtualModel: opts.groupMode === "virtual_model",
       bySubscription: opts.groupMode === "subscription",
       totalsOnly: opts.groupMode === "totals_only",
@@ -185,6 +189,8 @@ export function receiptData(dto: ReceiptDto, ctx: ReceiptContext, opts: ReceiptO
     total: totals(dto.grand_total, opts),
     // 计价插件 (设计 §5): 没有启用的计价插件时 has = false, 模板用 {{#if cost.has}} 包住费用行即可
     cost: costFields(opts.showCost ? dto.cost_totals : undefined),
+    // 工具调用: 没有调用或关掉开关时 has = false; tools.top 可 {{#each}}, 项里是 name / count
+    tools: toolFields(dto, opts.showTools),
     groups: groupsOf(dto, ctx, opts.groupMode).map((g) => ({
       key: g.key,
       name: g.name,
@@ -222,24 +228,46 @@ function priceFields(p: UnitPrice | undefined) {
   return { hasPrice: p !== undefined, price: f.io, priceCache: f.cache };
 }
 
+/** 顶层 `tools.*`: 数字是带千分位的字符串; top 是调用最多的工具 (过滤订阅 / 厂商时为空) */
+function toolFields(dto: ReceiptDto | undefined, show = true) {
+  const subs = dto?.tools?.by_subscription ?? [];
+  const calls = subs.reduce((n, s) => n + s.call_count, 0);
+  const requests = subs.reduce((n, s) => n + s.request_count, 0);
+  const has = show && calls > 0;
+  const other = has ? (dto?.tools.other_count ?? 0) : 0;
+  return {
+    has,
+    calls: full(calls),
+    requests: full(requests),
+    hasTop: has && (dto?.tools.top.length ?? 0) > 0,
+    top: has ? (dto?.tools.top ?? []).map((t) => ({ name: t.name, count: full(t.count) })) : [],
+    hasOther: other > 0,
+    other: full(other),
+  };
+}
+
 const COST_KEYS = Object.keys(costFields(undefined));
+const TOOL_KEYS = Object.keys(toolFields(undefined));
 const PRICE_KEYS = Object.keys(priceFields(undefined));
 
 const TOTAL_KEYS = Object.keys(totals({ request_count: 0, input_tokens: 0, output_tokens: 0, cache_creation_tokens: 0, cache_read_tokens: 0 }));
 const STAMP_KEYS = Object.keys(stamp(0));
 
 /** 模板可用的字段路径 (校验用)。`[]` 表示可 each 的数组, 其下字段在循环里直接写短名。 */
-export const FIELD_PATHS: { top: string[]; group: string[]; line: string[] } = {
+export const FIELD_PATHS: { top: string[]; group: string[]; line: string[]; tool: string[] } = {
   top: [
     "receipt", "receipt.no", "receipt.range", "receipt.version", "receipt.port", "receipt.site",
     ...["issued", "start", "end"].flatMap((k) => [`receipt.${k}`, ...STAMP_KEYS.map((s) => `receipt.${k}.${s}`)]),
     "total", ...TOTAL_KEYS.map((k) => `total.${k}`),
     "options", ...["compact", "showCache", "showRequests", "groupMode", "showCost", "showUnitPrice", "byVirtualModel", "bySubscription", "totalsOnly"].map((k) => `options.${k}`),
     "cost", ...COST_KEYS.map((k) => `cost.${k}`),
+    "tools", ...TOOL_KEYS.map((k) => `tools.${k}`),
     "groups",
   ],
   group: ["key", "name", "empty", "multi", "subtotal", ...TOTAL_KEYS.map((k) => `subtotal.${k}`), "subtotalCost", "lines"],
   line: ["model", "provider", "subscription", "deleted", ...TOTAL_KEYS, "cost", ...PRICE_KEYS],
+  /** {{#each tools.top}} 的项 */
+  tool: ["name", "count"],
 };
 
 /** 安装预览 / 社区截图用的样例数据 */
@@ -284,5 +312,18 @@ export function sampleReceiptDto(): ReceiptDto {
     ],
     grand_total: t(711, 10_550_000, 1_732_000, 640_000, 33_600_000),
     cost_totals: { usd_micros: 43_770_000, cny_micros: 0, equiv_usd_micros: 3_720_000, equiv_cny_micros: 0 },
+    tools: {
+      by_subscription: [
+        { subscription_id: "a", provider_id: "anthropic", subscription_deleted: false, call_count: 1_284, request_count: 512 },
+        { subscription_id: "b", provider_id: "deepseek", subscription_deleted: false, call_count: 37, request_count: 19 },
+      ],
+      top: [
+        { name: "Read", count: 486 },
+        { name: "Bash", count: 371 },
+        { name: "Edit", count: 214 },
+        { name: "Grep", count: 128 },
+      ],
+      other_count: 122,
+    },
   };
 }

@@ -17,6 +17,7 @@ import {
   FooterCode,
 } from "./shared";
 import { ThemeCost } from "../CostSummary";
+import { ThemeTools } from "../ToolsSummary";
 
 const INK = "#1a1a1a";
 const MUTED = "#555555";
@@ -112,6 +113,7 @@ export function JpKonbiniSlip({ dto, port }: ThemeSlipProps) {
         )}
       </div>
       <ThemeCost dto={dto} muted={MUTED} />
+      <ThemeTools dto={dto} muted={MUTED} />
 
       <div style={{ borderTop: "1px dashed #999999", margin: "8px 0" }} />
 

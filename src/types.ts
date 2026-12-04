@@ -1213,6 +1213,25 @@ export interface ReceiptDto {
   grand_total: ReceiptTotalsDto;
   /** 费用合计; 没有启用的计价插件时没有这个字段 */
   cost_totals?: CostTotals;
+  /** 工具调用 (`commands/receipts.rs::ReceiptToolsDto`) */
+  tools: ReceiptToolsDto;
+}
+
+export interface ReceiptToolsDto {
+  /** 按订阅的工具调用量, 与小票同口径 (只算小票里的虚拟模型); 过滤订阅 / 厂商时据此重算 */
+  by_subscription: ReceiptSubToolsDto[];
+  /** 调用最多的工具 (整段时间内全部请求, 不分订阅), 次数降序 */
+  top: { name: string; count: number }[];
+  /** 排行之外的其余调用次数 */
+  other_count: number;
+}
+
+export interface ReceiptSubToolsDto {
+  subscription_id: string;
+  provider_id: string;
+  subscription_deleted: boolean;
+  call_count: number;
+  request_count: number;
 }
 
 export type EventKind =
