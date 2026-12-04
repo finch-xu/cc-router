@@ -1698,3 +1698,14 @@ export type RebuildField =
   | "forward_headers"
   | "model_discovery_url"
   | "balance";
+
+/** 某条请求 (attempt) 的一个调试落盘文件 (`commands/debug.rs::DumpFileDto`) */
+export interface DumpFileDto {
+  /** client_request / upstream_request / upstream_response / client_*_request (翻译前) / 未来新增 */
+  kind: string;
+  file_name: string;
+  /** 绝对路径 */
+  path: string;
+  size: number;
+  modified_ms?: number | null;
+}

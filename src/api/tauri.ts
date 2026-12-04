@@ -1,4 +1,4 @@
-import type { CustomVirtualModelDto, CustomVirtualModelInput } from "@/types";
+import type { CustomVirtualModelDto, CustomVirtualModelInput, DumpFileDto } from "@/types";
 import { runtime } from "@/runtime";
 
 const invoke = runtime.invoke;
@@ -303,6 +303,10 @@ export const api = {
   // 调试模式 dump 目录管理
   openDebugDumpDir: () => invoke<void>("open_debug_dump_dir"),
   clearDebugDumps: () => invoke<void>("clear_debug_dumps"),
+  /** 请求详情「调试落盘」: 按请求 id 列出 dump 文件 (按文件现查, 目录被清空即为空) */
+  listRequestDumps: (id: string) => invoke<DumpFileDto[]>("list_request_dumps", { id }),
+  /** 在系统文件管理器中选中该文件。只能在桌面端调用 */
+  revealRequestDump: (id: string, kind: string) => invoke<void>("reveal_request_dump", { id, kind }),
 
   // updater (运行时按 settings.update_source 切换 manifest 源)
   checkForUpdate: () => invoke<UpdateInfo | null>("check_for_update"),

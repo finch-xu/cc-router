@@ -228,6 +228,8 @@ web_commands! {
     // debug
     open_debug_dump_dir() => commands::debug::open_debug_dump_dir(app).await,
     clear_debug_dumps() => commands::debug::clear_debug_dumps(app).await,
+    list_request_dumps(id: String) => commands::debug::list_request_dumps(app, args.id).await,
+    reveal_request_dump(id: String, kind: String) => Err::<(), AppError>(AppError::BadRequest(DESKTOP_ONLY.into())),
     // updater
     check_for_update() => commands::updater::check_for_update(app, st).await,
     download_install_update() => commands::updater::download_install_update(app, st).await,
