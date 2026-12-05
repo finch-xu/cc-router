@@ -365,6 +365,10 @@ struct LiveSink<'s> {
     start: Instant,
     /// 最近一次 send 采集到的上游两组头, record 写日志时取用。
     capture: crate::proxy::header_log::UpstreamHeaderCapture,
+    /// 最近一次 send 的 attempt id: 日志行 id 与调试落盘文件名共用, 详情页据此找到落盘文件。
+    attempt_id: Uuid,
+    /// 调试模式下客户端原始请求体 (None = 调试模式关)。
+    dump_raw: Option<Bytes>,
 }
 
 impl AttemptSink for LiveSink<'_> {
@@ -380,6 +384,12 @@ impl AttemptSink for LiveSink<'_> {
             info!(sub_id = %c.sub_id, display_name = %c.display_name, real_model = %c.outbound.real_model, url = %c.outbound.url, "forwarding systemone request");
             emit_attempt_started(self.state, c.sub_id, VirtualModelName::Jev, self.ctx);
             let api_key = c.rt.read().await.row.api_key.clone();
+            self.attempt_id = Uuid::new_v4();
+            let dump = self.dump_raw.as_ref().map(|raw| {
+                let t = crate::observability::body_dump::DumpTarget::new(self.state.body_dump_tx.clone(), self.attempt_id);
+                t.send(crate::observability::body_dump::BodyDumpKind::Client, raw.to_vec());
+                t
+            });
             self.capture = crate::proxy::header_log::UpstreamHeaderCapture {
                 request: crate::proxy::header_log::capture_untagged(
                     &c.outbound.headers,
@@ -388,13 +398,15 @@ impl AttemptSink for LiveSink<'_> {
                 ),
                 response: None,
                 net: None,
+                dump,
             };
-            let (result, net) = upstream::send_timed(
+            let (result, net) = upstream::send_timed_dumped(
                 &self.state.http_client,
                 &c.outbound.url,
                 c.outbound.body.to_vec(),
                 c.outbound.headers.clone(),
                 false,
+                self.capture.dump.as_ref(),
             )
             .await;
             self.capture.net = Some(net);
@@ -438,7 +450,9 @@ impl AttemptSink for LiveSink<'_> {
                 &axum::http::HeaderMap::new(),
                 self.start,
             );
-            let _ = self.state.request_log_tx.try_send(log_entry(c, r, retry_count, &attempt_ctx, latency));
+            let mut entry = log_entry(c, r, retry_count, &attempt_ctx, latency);
+            entry.id = self.attempt_id;
+            let _ = self.state.request_log_tx.try_send(entry);
         })
     }
 }
@@ -506,7 +520,16 @@ pub async fn dispatch(state: &AppState, raw_body: Bytes, client_model: String, c
         });
     }
 
-    let mut sink = LiveSink { state, ctx, mode: vm_config.mode, start: Instant::now(), capture: Default::default() };
+    let dump_raw = state.settings.read().await.debug_mode.then(|| raw_body.clone());
+    let mut sink = LiveSink {
+        state,
+        ctx,
+        mode: vm_config.mode,
+        start: Instant::now(),
+        capture: Default::default(),
+        attempt_id: Uuid::new_v4(),
+        dump_raw,
+    };
     match run_candidates(&cands, &mut sink).await {
         LoopEnd::Done { index, status, body } => {
             let body = if status.is_success() {

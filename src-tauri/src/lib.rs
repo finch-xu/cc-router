@@ -208,6 +208,8 @@ pub fn run() {
             commands::updater::download_install_update,
             commands::debug::open_debug_dump_dir,
             commands::debug::clear_debug_dumps,
+            commands::debug::list_request_dumps,
+            commands::debug::reveal_request_dump,
             commands::oauth::start_chatgpt_browser_flow,
             commands::oauth::poll_chatgpt_browser_flow,
             commands::oauth::cancel_chatgpt_browser_flow,

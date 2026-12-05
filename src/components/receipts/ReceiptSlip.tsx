@@ -33,6 +33,9 @@ import { DinerCheckSlip } from "./themes/DinerCheckSlip";
 import { CarLabelSlip } from "./themes/CarLabelSlip";
 import { SlipFormatContext, type ThemeSlipProps } from "./themes/shared";
 import { PluginSlip } from "./PluginSlip";
+import { CostSummary, type CostLabels } from "./CostSummary";
+import { ToolsSummary } from "./ToolsSummary";
+import { formatCostLine } from "@/lib/cost";
 import { usePluginReceipt } from "@/plugins/receipt/apply";
 import { errorText } from "@/lib/errorText";
 
@@ -80,8 +83,11 @@ const PluginReceiptHost = forwardRef<HTMLDivElement, { pluginId: string; dto: Re
         showRequests: options.showRequestCounts,
         groupMode: options.groupMode,
         code: options.footerCodeStyle,
+        showCost: options.showCost,
+        showUnitPrice: options.showUnitPrice,
+        showTools: options.showTools,
       }),
-      [options.compactTokens, options.showCacheTokens, options.showRequestCounts, options.groupMode, options.footerCodeStyle],
+      [options.compactTokens, options.showCacheTokens, options.showRequestCounts, options.groupMode, options.footerCodeStyle, options.showCost, options.showUnitPrice, options.showTools],
     );
     if (q.data) return <PluginSlip ref={ref} pluginId={pluginId} receipt={q.data.receipt} css={q.data.css} dto={dto} ctx={ctx} options={pluginOptions} />;
     return (
@@ -131,6 +137,12 @@ export interface ReceiptDisplayOptions {
   groupMode: ReceiptGroupMode;
   /** 底部识别码样式; 默认条形码 (二维码分享到部分平台会被屏蔽); 插件小票的 <ccr-qr> 也跟随它 */
   footerCodeStyle: ReceiptFooterCodeStyle;
+  /** 显示费用 (需要启用的计价插件); 所有小票生效 */
+  showCost: boolean;
+  /** 显示单价表 (每百万 token); 小票常被晒出去, 默认关 */
+  showUnitPrice: boolean;
+  /** 显示工具调用 (调用总数 + 调用最多的工具); 所有小票生效 */
+  showTools: boolean;
 }
 
 interface Props {
@@ -228,8 +240,10 @@ export const ReceiptSlip = forwardRef<HTMLDivElement, Props>(function ReceiptSli
     const Slip = THEME_SLIPS[options.theme as keyof typeof THEME_SLIPS];
     return (
       <div ref={ref} style={{ width: 360 }}>
-        {/* 主题小票只跟随两项不牵动版式的设置: 紧凑 token、底部识别码 */}
-        <SlipFormatContext.Provider value={{ compact: options.compactTokens, code: options.footerCodeStyle }}>
+        {/* 主题小票只跟随不牵动版式的设置: 紧凑 token、底部识别码、费用 / 单价 (追加在合计下方) */}
+        <SlipFormatContext.Provider
+          value={{ compact: options.compactTokens, code: options.footerCodeStyle, showCost: options.showCost, showUnitPrice: options.showUnitPrice, showTools: options.showTools }}
+        >
           <Slip dto={dto} port={port} sched={sched} />
         </SlipFormatContext.Provider>
       </div>
@@ -242,6 +256,15 @@ export const ReceiptSlip = forwardRef<HTMLDivElement, Props>(function ReceiptSli
   const issuedLabel = formatIssued(dto.generated_at_ms);
   const grandTokens = totalTokens(dto.grand_total);
   const fmtToken = options.compactTokens ? fmtCompact : fmtNum;
+  const costLabels: CostLabels = {
+    spend: t("receipts.slip.cost.spend"),
+    equivalent: t("receipts.slip.cost.equivalent"),
+    equivalentNote: t("receipts.slip.cost.equivalentNote"),
+    priceList: t("receipts.slip.cost.priceList"),
+    priceUnit: t("receipts.slip.cost.priceUnit"),
+    cache: t("receipts.slip.cost.cache"),
+    source: (plugins) => t("receipts.slip.cost.source", { plugins }),
+  };
 
   return (
     <div
@@ -366,6 +389,26 @@ export const ReceiptSlip = forwardRef<HTMLDivElement, Props>(function ReceiptSli
           />
         </>
       )}
+
+      <CostSummary
+        dto={dto}
+        showCost={options.showCost}
+        showUnitPrice={options.showUnitPrice}
+        labels={costLabels}
+        muted={palette.muted}
+        style={{ marginTop: 8, fontSize: 12 }}
+      />
+      <ToolsSummary
+        dto={dto}
+        show={options.showTools}
+        labels={{
+          title: t("receipts.slip.tools.title"),
+          requests: t("receipts.slip.tools.requests"),
+          other: t("receipts.slip.tools.other"),
+        }}
+        muted={palette.muted}
+        style={{ marginTop: 8, fontSize: 12 }}
+      />
 
       <Divider palette={palette} />
 
@@ -548,6 +591,9 @@ function SubItemRows({
           <span style={{ marginLeft: 2 }}>
             · {fmtNum(sub.totals.request_count)}×
           </span>
+        )}
+        {options.showCost && sub.cost && (
+          <span style={{ marginLeft: "auto", color: palette.fg }}>{formatCostLine(sub.cost)}</span>
         )}
       </div>
       <TokenLine

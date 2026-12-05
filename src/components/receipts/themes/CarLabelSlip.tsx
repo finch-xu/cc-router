@@ -13,6 +13,8 @@ import {
   useTok,
   FooterCode,
 } from "./shared";
+import { ThemeCost } from "../CostSummary";
+import { ThemeTools } from "../ToolsSummary";
 
 const NAVY = "#14213d";
 const MUTED = "#5b6474";
@@ -187,6 +189,8 @@ export function CarLabelSlip({ dto, port }: ThemeSlipProps) {
           IN {fmtTok(g.input_tokens)} &#183; OUT {fmtTok(g.output_tokens)} &#183; C+{" "}
           {fmtTok(g.cache_creation_tokens)} &#183; C- {fmtTok(g.cache_read_tokens)}
         </div>
+        <ThemeCost dto={dto} muted={MUTED} />
+        <ThemeTools dto={dto} muted={MUTED} />
       </div>
 
       <div

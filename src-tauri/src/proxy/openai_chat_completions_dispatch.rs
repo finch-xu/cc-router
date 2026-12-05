@@ -236,7 +236,7 @@ pub async fn dispatch_openai_chat_completions_attempt(
 
     // 3. 发送请求
     capture.request = crate::proxy::header_log::capture_untagged(&headers, log_headers, &[api_key.as_str()]);
-    let (send_result, net) = upstream::send_timed(http_client, &url, body_bytes, headers, client_wants_streaming).await;
+    let (send_result, net) = upstream::send_timed_dumped(http_client, &url, body_bytes, headers, client_wants_streaming, capture.dump.as_ref()).await;
     capture.net = Some(net);
     let upstream_response = match send_result {
         Ok(r) => {

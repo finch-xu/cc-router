@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronUp, Copy } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronUp, Copy, FolderOpen } from "lucide-react";
 import { api } from "@/api/tauri";
 import { ClientToolBadge } from "@/components/ClientToolBadge";
 import { ProviderLogo } from "@/components/ProviderLogo";
@@ -25,10 +25,11 @@ import {
   whyText,
 } from "@/components/requests/RequestRow";
 import { REQUESTS_KEY } from "@/hooks/useRequests";
+import { useSettings } from "@/hooks/useSettings";
 import { useSubscriptions } from "@/hooks/useSubscriptions";
 import { useT, type TFunction } from "@/i18n";
 import { formatCostLine } from "@/lib/cost";
-import { fmtNum, fmtRequestSeconds, fmtTime, fmtTokenSpeed } from "@/lib/format";
+import { fmtBytes, fmtNum, fmtRequestSeconds, fmtTime, fmtTokenSpeed } from "@/lib/format";
 import { isReturnedToClient } from "@/lib/headerSources";
 import { timingModel, type TimingSegKind } from "@/lib/requestTiming";
 import {
@@ -44,8 +45,10 @@ import {
 import { customProviderLabel, providerIconId } from "@/lib/providerLabels";
 import { providerName as localProviderName } from "@/lib/providerText";
 import { parseLogQuery, toFilters, toSearch } from "@/lib/requestLogQuery";
+import { runtime } from "@/runtime";
 import type {
   AppliedPluginRule,
+  DumpFileDto,
   HeaderPairs,
   OutboundHeaderRows,
   OutboundSource,
@@ -60,7 +63,7 @@ import "@/components/request-detail/request-detail.css";
 /** 刚从实时路由跳来时最多等这么久让日志落库 */
 const PENDING_RETRY_MS = 15_000;
 
-const SECTIONS = ["overview", "route", "perf", "purpose", "client", "session", "headers", "body"] as const;
+const SECTIONS = ["overview", "route", "perf", "purpose", "client", "session", "headers", "body", "dumps"] as const;
 type SectionId = (typeof SECTIONS)[number];
 
 /** 「思考强度」: 客户端请求 → 实际发往上游 (来源) → 上游回显。四项全空返回 null。 */
@@ -170,6 +173,13 @@ export function RequestDetailPage() {
     queryFn: () => api.getRequestHeaders(id),
     enabled: !!request,
     staleTime: Infinity,
+  });
+  const settings = useSettings();
+  // 调试落盘: 按文件现查 (目录可能随时被清空), 不长缓存
+  const dumpsQuery = useQuery({
+    queryKey: ["requestDumps", id],
+    queryFn: () => api.listRequestDumps(id),
+    enabled: !!request,
   });
   const sessionRows = useQuery({
     queryKey: [REQUESTS_KEY, "session", r?.session?.id, r?.timestamp],
@@ -352,6 +362,7 @@ export function RequestDetailPage() {
     section("client_request_headers", headers?.client_request);
     section("upstream_request_headers", headers?.upstream_request);
     section("upstream_response_headers", headers?.upstream_response);
+    if (dumps.length) lines.push("", "debug_dumps:", ...dumps.map((f) => `${f.kind}: ${f.path}`));
     try {
       await navigator.clipboard.writeText(lines.join("\n"));
       setCopied(true);
@@ -386,6 +397,9 @@ export function RequestDetailPage() {
   const headerTotal =
     headerCount(headers?.client_request) + headerCount(headers?.upstream_request) + headerCount(headers?.upstream_response);
 
+  const dumps = dumpsQuery.data ?? [];
+  const showDumps = dumps.length > 0 || !!settings.data?.debug_mode;
+
   const mono = (v?: string | null) => (v ? <span className="mono">{v}</span> : <span className="muted">—</span>);
   const num = (v?: number | null) => (v != null ? <span className="mono tnum">{v}</span> : <span className="muted">—</span>);
   const toc: [SectionId, string, number | null][] = [
@@ -397,6 +411,7 @@ export function RequestDetailPage() {
     ["session", t("requestLogs.page.sec.session"), sessionRows.data?.length ?? null],
     ["headers", t("requestLogs.page.sec.headers"), headers ? headerTotal : null],
     ["body", t("requestLogs.page.sec.body"), null],
+    ...(showDumps ? ([["dumps", t("requestLogs.page.sec.dumps"), dumps.length || null]] as [SectionId, string, number | null][]) : []),
   ];
   const jump = (sec: SectionId) => {
     document.getElementById(`rqd-${sec}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -727,6 +742,12 @@ export function RequestDetailPage() {
                   <p className="rqd-note">{t("requestLogs.page.body.seeAttempts")}</p>
                 )}
               </Section>
+
+              {showDumps && (
+                <Section id="dumps" title={t("requestLogs.page.sec.dumps")} sub={t("requestLogs.page.dumps.sub")}>
+                  <DumpFiles requestId={request.id} files={dumps} t={t} />
+                </Section>
+              )}
             </div>
 
             <nav className="rqd-toc" aria-label={t("requestLogs.page.toc")}>
@@ -880,5 +901,66 @@ function HeaderTabs({ tabs, t }: { tabs: { key: string; label: string; count: nu
       </div>
       {tabs.find((tab) => tab.key === cur)?.node}
     </div>
+  );
+}
+
+/** 「调试落盘」: 一个文件一行 (类型 / 大小 / 路径), 桌面端可在文件管理器中选中 */
+function DumpFiles({ requestId, files, t }: { requestId: string; files: DumpFileDto[]; t: TFunction }) {
+  const [copied, setCopied] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const desktop = runtime.kind === "desktop";
+  if (files.length === 0) return <p className="rqd-note">{t("requestLogs.page.dumps.none")}</p>;
+
+  const kindLabel = (kind: string) => {
+    const key = `requestLogs.page.dumps.kind.${kind}`;
+    const label = t(key);
+    return label === key ? kind : label;
+  };
+  const copy = async (path: string) => {
+    try {
+      await navigator.clipboard.writeText(path);
+      setCopied(path);
+      setTimeout(() => setCopied((c) => (c === path ? null : c)), 1500);
+    } catch {
+      // 剪贴板不可用 (非安全上下文) 时静默
+    }
+  };
+  const reveal = async (kind: string) => {
+    setError(null);
+    try {
+      await api.revealRequestDump(requestId, kind);
+    } catch (e) {
+      setError(t("requestLogs.page.dumps.revealFailed", { error: String((e as { message?: string })?.message ?? e) }));
+    }
+  };
+
+  return (
+    <>
+      <ul className="rqd-dumps">
+        {files.map((f) => (
+          <li key={f.file_name}>
+            <div className="rqd-dump-head">
+              <b>{kindLabel(f.kind)}</b>
+              <span className="muted mono tnum">{fmtBytes(f.size)}</span>
+              <span className="rqd-dump-actions">
+                <button type="button" className="btn ghost sm" onClick={() => copy(f.path)}>
+                  {copied === f.path ? <Check size={13} /> : <Copy size={13} />}
+                  <span>{t("requestLogs.page.dumps.copyPath")}</span>
+                </button>
+                {desktop && (
+                  <button type="button" className="btn ghost sm" onClick={() => reveal(f.kind)}>
+                    <FolderOpen size={13} />
+                    <span>{t("requestLogs.page.dumps.reveal")}</span>
+                  </button>
+                )}
+              </span>
+            </div>
+            <code className="mono rqd-dump-path">{f.path}</code>
+          </li>
+        ))}
+      </ul>
+      {!desktop && <p className="rqd-note">{t("requestLogs.page.dumps.webHint")}</p>}
+      {error && <div className="alert err rqd-body-error">{error}</div>}
+    </>
   );
 }

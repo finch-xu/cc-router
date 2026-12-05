@@ -313,6 +313,9 @@ pub struct UpstreamHeaderCapture {
     /// because every send point already hands this struct to the attempt's log context.
     /// Recorded even when header logging is off.
     pub net: Option<crate::proxy::net_timing::NetTiming>,
+    /// 调试落盘目标 (debug_mode 开时由 pipeline 填好): 翻译类 dispatch 经它把出站请求体与
+    /// 上游响应体落盘 (`upstream::send_timed_dumped`)。与上面几项一样是「每个 attempt 一份」。
+    pub dump: Option<crate::observability::body_dump::DumpTarget>,
 }
 
 #[cfg(test)]

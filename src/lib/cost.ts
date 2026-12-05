@@ -2,7 +2,7 @@
  * 费用显示 (计价插件, 设计 §5)。金额是 micros (该币种的百万分之一); 两种币种分开、
  * 真实花费与「等价按量费用」(包月订阅) 分开, 不换算不相加。零依赖 (小票字段表也用)。
  */
-import type { CostLine, CostTotals } from "../types";
+import type { CostLine, CostTotals, UnitPrice } from "../types";
 
 const SYMBOL: Record<string, string> = { USD: "$", CNY: "¥" };
 
@@ -57,3 +57,20 @@ export function sumCost(a: CostTotals, b: CostTotals): CostTotals {
 
 export const hasAnyCost = (t: CostTotals) =>
   t.usd_micros !== 0 || t.cny_micros !== 0 || t.equiv_usd_micros !== 0 || t.equiv_cny_micros !== 0;
+
+/** 单价金额 (每百万 token): 去掉多余的 0, 最多四位小数, 至少两位 */
+export function formatRate(v: number, currency: string): string {
+  const sym = SYMBOL[currency] ?? `${currency} `;
+  let text = v.toFixed(4).replace(/0{1,2}$/, "");
+  if (v > 0 && Number(text) === 0) text = "<0.0001";
+  return `${sym}${text}`;
+}
+
+/** 单价换算到每百万 token, 拆成「输入 / 输出」与「缓存读 / 写」两段 (缓存价与输入价都相同时 cache 为空) */
+export function formatUnitPrice(p: UnitPrice): { io: string; cache: string } {
+  const k = 1_000_000 / p.per;
+  const f = (v: number) => formatRate(v * k, p.currency);
+  const io = `${f(p.input)} / ${f(p.output)}`;
+  const cache = p.cache_read === p.input && p.cache_write === p.input ? "" : `${f(p.cache_read)} / ${f(p.cache_write)}`;
+  return { io, cache };
+}

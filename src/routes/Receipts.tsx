@@ -14,6 +14,7 @@ import { useSettings, useUpdateSettings } from "@/hooks/useSettings";
 import { exportPng, exportPdf, exportHtml } from "@/utils/exportReceipt";
 import { ZERO_TOTALS, addTotals } from "@/lib/receipt-aggregations";
 import { customProviderLabel } from "@/lib/providerLabels";
+import { addCost, EMPTY_COST } from "@/lib/cost";
 import type {
   ReceiptDto,
   ReceiptRange,
@@ -21,7 +22,10 @@ import type {
   ReceiptVirtualModelItemDto,
 } from "@/types";
 
-/** 空集合 = 全选(不过滤);否则 sub_items 按交集过滤,subtotal/grand_total 重算。 */
+/**
+ * 空集合 = 全选(不过滤);否则 sub_items 按交集过滤,subtotal/grand_total/费用合计/工具调用重算。
+ * 工具名排行没有订阅维度, 过滤时清空 (只留按订阅重算的调用总数), 免得把全部请求的排行挂在过滤结果下。
+ */
 function applyFilters(
   dto: ReceiptDto,
   subFilter: Set<string>,
@@ -32,14 +36,17 @@ function applyFilters(
   const noProvFilter = providerFilter.size === 0;
   if (noSubFilter && noProvFilter && !excludeDeleted) return dto;
 
+  const keep = (subscriptionId: string, providerId: string, deleted: boolean) =>
+    (noSubFilter || subFilter.has(subscriptionId)) &&
+    (noProvFilter || providerFilter.has(providerId)) &&
+    (!excludeDeleted || !deleted);
   let grandTotal: ReceiptTotalsDto = { ...ZERO_TOTALS };
+  let costTotals = EMPTY_COST;
   const items: ReceiptVirtualModelItemDto[] = dto.items.map((item) => {
-    const sub_items = item.sub_items.filter(
-      (s) =>
-        (noSubFilter || subFilter.has(s.subscription_id)) &&
-        (noProvFilter || providerFilter.has(s.provider_id)) &&
-        (!excludeDeleted || s.subscription_display_name != null),
+    const sub_items = item.sub_items.filter((s) =>
+      keep(s.subscription_id, s.provider_id, s.subscription_display_name == null),
     );
+    for (const s of sub_items) costTotals = addCost(costTotals, s.cost);
     const subtotal = sub_items.reduce((acc, s) => addTotals(acc, s.totals), { ...ZERO_TOTALS });
     grandTotal = addTotals(grandTotal, subtotal);
     return {
@@ -53,6 +60,14 @@ function applyFilters(
     ...dto,
     items,
     grand_total: grandTotal,
+    cost_totals: dto.cost_totals ? costTotals : undefined,
+    tools: {
+      by_subscription: dto.tools.by_subscription.filter((s) =>
+        keep(s.subscription_id, s.provider_id, s.subscription_deleted),
+      ),
+      top: [],
+      other_count: 0,
+    },
   };
 }
 
@@ -91,6 +106,9 @@ export function ReceiptsPage() {
     groupMode: "virtual_model",
     // 默认条形码: 二维码分享到部分平台会被检测并屏蔽
     footerCodeStyle: "barcode",
+    showCost: true,
+    showUnitPrice: false,
+    showTools: true,
   });
   const [selectedSubs, setSelectedSubs] = useState<Set<string>>(new Set());
   const [selectedProviders, setSelectedProviders] = useState<Set<string>>(new Set());

@@ -103,6 +103,9 @@ pub struct ReceiptSubItemDto {
     /// 按当前价格表估算的费用 (没有计价插件 / 没有匹配的价格 → None)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost: Option<crate::plugins::pricing::CostLine>,
+    /// 命中的单价 (与 `cost` 同一条价格规则); 没有匹配 → None
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub price: Option<crate::plugins::pricing::UnitPrice>,
 }
 
 #[derive(Debug, Serialize)]
@@ -129,6 +132,139 @@ pub struct ReceiptDto {
     /// 费用合计; None = 没有启用的计价插件 (界面不显示任何费用)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost_totals: Option<crate::plugins::pricing::CostTotals>,
+    /// 工具调用 (spec 2026-12-04 §PR4)
+    pub tools: ReceiptToolsDto,
+}
+
+/// 小票上的工具调用。按订阅的计数与小票同口径 (只算小票里的虚拟模型), 前端按订阅 / 厂商过滤时据此重算;
+/// 工具名排行来自 `tool_stats_daily` (没有订阅 / 虚拟模型维度), 是整段时间内全部请求的排行。
+#[derive(Debug, Default, Serialize)]
+pub struct ReceiptToolsDto {
+    pub by_subscription: Vec<ReceiptSubToolsDto>,
+    /// 调用次数最多的前 [`RECEIPT_TOP_TOOLS`] 个工具, 次数降序
+    pub top: Vec<ReceiptToolCountDto>,
+    /// 排行之外的其余工具调用次数合计
+    pub other_count: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ReceiptSubToolsDto {
+    pub subscription_id: String,
+    pub provider_id: String,
+    /// 订阅已删除 (与 sub_items 的 subscription_display_name 缺省同义, 「排除已删除订阅」过滤用)
+    pub subscription_deleted: bool,
+    /// 模型发起的工具调用次数
+    pub call_count: i64,
+    /// 至少调用了一次工具的请求数
+    pub request_count: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ReceiptToolCountDto {
+    pub name: String,
+    pub count: i64,
+}
+
+pub const RECEIPT_TOP_TOOLS: usize = 8;
+
+/// 工具名计数 → (前 N 个, 其余合计)。同次数按名字排, 结果稳定。
+fn rank_tools(counts: std::collections::HashMap<String, i64>, top: usize) -> (Vec<ReceiptToolCountDto>, i64) {
+    let mut all: Vec<_> = counts.into_iter().filter(|(_, n)| *n > 0).collect();
+    all.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let other = all.iter().skip(top).map(|(_, n)| n).sum();
+    let top = all.into_iter().take(top).map(|(name, count)| ReceiptToolCountDto { name, count }).collect();
+    (top, other)
+}
+
+/// `requests.tool_use_names` (JSON 数组, 一次调用一项) 累加进计数; 截断标记与空名跳过, 解析失败忽略。
+fn count_tool_names<'a>(names_json: impl IntoIterator<Item = &'a str>) -> std::collections::HashMap<String, i64> {
+    let mut out = std::collections::HashMap::new();
+    for raw in names_json {
+        let Ok(names) = serde_json::from_str::<Vec<String>>(raw) else { continue };
+        for n in names {
+            if n.is_empty() || n == crate::proxy::tool_log::TRUNCATED_MARKER {
+                continue;
+            }
+            *out.entry(n).or_insert(0) += 1;
+        }
+    }
+    out
+}
+
+/// 工具调用查询。24h 走 `requests` 原始表, 其余走 `request_stats_daily` + `tool_stats_daily` (按本地日)。
+pub(crate) async fn query_receipt_tools(
+    pool: &sqlx::SqlitePool,
+    range: ReceiptRange,
+    since_ms: i64,
+    in_clause: &str,
+) -> Result<ReceiptToolsDto, sqlx::Error> {
+    let (by_sub_sql, names_sql) = match range {
+        ReceiptRange::Last24Hours => (
+            format!(
+                "SELECT r.subscription_id, MIN(r.provider_id) AS provider_id, sub.id IS NULL AS deleted,
+                        COALESCE(SUM(r.tool_use_count), 0) AS call_count,
+                        COALESCE(SUM(CASE WHEN r.tool_use_count > 0 THEN 1 ELSE 0 END), 0) AS request_count
+                 FROM requests r LEFT JOIN subscriptions sub ON sub.id = r.subscription_id
+                 WHERE r.timestamp >= ? AND r.virtual_model_name IN ({in_clause})
+                 GROUP BY r.subscription_id"
+            ),
+            format!(
+                "SELECT tool_use_names FROM requests
+                 WHERE timestamp >= ? AND virtual_model_name IN ({in_clause}) AND tool_use_names IS NOT NULL"
+            ),
+        ),
+        _ => (
+            format!(
+                "SELECT r.subscription_id, MIN(r.provider_id) AS provider_id, sub.id IS NULL AS deleted,
+                        COALESCE(SUM(r.tool_use_count), 0) AS call_count,
+                        COALESCE(SUM(r.tool_use_request_count), 0) AS request_count
+                 FROM request_stats_daily r LEFT JOIN subscriptions sub ON sub.id = r.subscription_id
+                 WHERE r.day >= ? AND r.virtual_model_name IN ({in_clause})
+                 GROUP BY r.subscription_id"
+            ),
+            "SELECT tool_name, SUM(call_count) AS n FROM tool_stats_daily WHERE day >= ? GROUP BY tool_name".to_string(),
+        ),
+    };
+    let since_day = range.since_day();
+    let bind_sub = sqlx::query(sqlx::AssertSqlSafe(by_sub_sql.as_str()));
+    let sub_rows = match range {
+        ReceiptRange::Last24Hours => bind_sub.bind(since_ms).fetch_all(pool).await?,
+        _ => bind_sub.bind(&since_day).fetch_all(pool).await?,
+    };
+    let mut by_subscription = Vec::with_capacity(sub_rows.len());
+    for r in sub_rows {
+        let call_count: i64 = r.try_get("call_count")?;
+        if call_count <= 0 {
+            continue;
+        }
+        by_subscription.push(ReceiptSubToolsDto {
+            subscription_id: r.try_get("subscription_id")?,
+            provider_id: r.try_get("provider_id")?,
+            subscription_deleted: r.try_get("deleted")?,
+            call_count,
+            request_count: r.try_get("request_count")?,
+        });
+    }
+    by_subscription.sort_by(|a, b| b.call_count.cmp(&a.call_count).then_with(|| a.subscription_id.cmp(&b.subscription_id)));
+
+    let names_q = sqlx::query(sqlx::AssertSqlSafe(names_sql.as_str()));
+    let counts = match range {
+        ReceiptRange::Last24Hours => {
+            let rows = names_q.bind(since_ms).fetch_all(pool).await?;
+            let raws: Vec<String> = rows.iter().filter_map(|r| r.try_get::<String, _>("tool_use_names").ok()).collect();
+            count_tool_names(raws.iter().map(String::as_str))
+        }
+        _ => {
+            let rows = names_q.bind(&since_day).fetch_all(pool).await?;
+            let mut m = std::collections::HashMap::new();
+            for r in rows {
+                m.insert(r.try_get::<String, _>("tool_name")?, r.try_get::<i64, _>("n")?);
+            }
+            m
+        }
+    };
+    let (top, other_count) = rank_tools(counts, RECEIPT_TOP_TOOLS);
+    Ok(ReceiptToolsDto { by_subscription, top, other_count })
 }
 
 /// 固定排序: fable → opus → sonnet → haiku → jev (与前端 virtualModels.ts::VM_ORDER 一致),
@@ -252,6 +388,7 @@ pub async fn get_receipt_summary(
                 cache_write: n(totals.cache_creation_tokens),
             },
         );
+        let price = crate::plugins::pricing::price_of(&pricing, &provider_id, &real_model_name);
         let sub_item = ReceiptSubItemDto {
             subscription_id,
             subscription_display_name: r.try_get("subscription_display_name")?,
@@ -260,6 +397,7 @@ pub async fn get_receipt_summary(
             real_model_name,
             totals,
             cost,
+            price,
         };
         let vm: String = r.try_get("virtual_model_name")?;
         buckets.entry(vm).or_default().push(sub_item);
@@ -294,6 +432,13 @@ pub async fn get_receipt_summary(
     }
 
     let slip_no = compute_slip_no(since, now);
+    // 工具调用纯观测: 查询失败不影响出小票 (纪律同 tool_log)
+    let tools = query_receipt_tools(&state.db, range, since, &in_clause)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::warn!(?e, "receipt tool query failed");
+            ReceiptToolsDto::default()
+        });
 
     Ok(ReceiptDto {
         range,
@@ -304,6 +449,7 @@ pub async fn get_receipt_summary(
         items,
         grand_total,
         cost_totals: (!pricing.is_empty()).then_some(cost_totals),
+        tools,
     })
 }
 
@@ -434,5 +580,79 @@ mod plugin_name_tests {
         let reg = crate::provider::registry::ProviderRegistry::default();
         assert_eq!(display_name_or_plugin_fallback("DeepSeek".into(), &reg), "DeepSeek");
         assert_eq!(display_name_or_plugin_fallback("plugin:relay".into(), &reg), "relay（已卸载的插件）");
+    }
+}
+
+#[cfg(test)]
+mod tool_tests {
+    use super::*;
+    use crate::observability::request_log::local_day_key;
+    use sqlx::sqlite::SqlitePoolOptions;
+
+    async fn fresh_pool() -> sqlx::SqlitePool {
+        let pool = SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::run_migrations(&pool).await.unwrap();
+        pool
+    }
+
+    fn in_clause() -> String {
+        RECEIPT_VM_ORDER.iter().map(|v| format!("'{}'", v.as_str())).collect::<Vec<_>>().join(", ")
+    }
+
+    #[test]
+    fn names_skip_truncation_marker_and_bad_json() {
+        let c = count_tool_names([r#"["Read","Read","Bash"]"#, r#"["Edit","…",""]"#, "not json"]);
+        assert_eq!(c.get("Read"), Some(&2));
+        assert_eq!(c.get("Edit"), Some(&1));
+        assert!(!c.contains_key("…") && !c.contains_key(""));
+    }
+
+    #[test]
+    fn ranking_keeps_top_n_and_sums_the_rest() {
+        let counts = [("a", 5), ("b", 9), ("c", 5), ("d", 1), ("z", 0)].into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+        let (top, other) = rank_tools(counts, 2);
+        let names: Vec<_> = top.iter().map(|t| (t.name.as_str(), t.count)).collect();
+        assert_eq!(names, [("b", 9), ("a", 5)], "ties break by name");
+        assert_eq!(other, 6);
+    }
+
+    #[tokio::test]
+    async fn daily_tools_follow_receipt_vms_and_range() {
+        let pool = fresh_pool().await;
+        let today = local_day_key(now_ms());
+        for (day, vm, sub, calls, reqs) in [
+            (today.as_str(), "model-opus", "s1", 7, 3),
+            (today.as_str(), "model-sonnet", "s1", 2, 1),
+            (today.as_str(), "model-opus", "s2", 4, 2),
+            // fallback 不进小票
+            (today.as_str(), "fallback", "s3", 50, 10),
+            // 超出 7 天
+            ("2000-01-01", "model-opus", "s2", 100, 100),
+        ] {
+            sqlx::query(
+                "INSERT INTO request_stats_daily (day, virtual_model_name, subscription_id, provider_id, tool_use_count, tool_use_request_count)
+                 VALUES (?, ?, ?, 'anthropic', ?, ?)",
+            )
+            .bind(day).bind(vm).bind(sub).bind(calls).bind(reqs)
+            .execute(&pool).await.unwrap();
+        }
+        for (day, name, n) in [(today.as_str(), "Read", 6), (today.as_str(), "Bash", 7), ("2000-01-01", "Edit", 99)] {
+            sqlx::query("INSERT INTO tool_stats_daily (day, client_tool, tool_name, call_count) VALUES (?, 'claude_code', ?, ?)")
+                .bind(day).bind(name).bind(n).execute(&pool).await.unwrap();
+        }
+        let t = query_receipt_tools(&pool, ReceiptRange::Last7Days, 0, &in_clause()).await.unwrap();
+        let subs: Vec<_> = t.by_subscription.iter().map(|s| (s.subscription_id.as_str(), s.call_count, s.request_count, s.subscription_deleted)).collect();
+        assert_eq!(subs, [("s1", 9, 4, true), ("s2", 4, 2, true)]);
+        let top: Vec<_> = t.top.iter().map(|x| (x.name.as_str(), x.count)).collect();
+        assert_eq!(top, [("Bash", 7), ("Read", 6)]);
+        assert_eq!(t.other_count, 0);
+
+        let all = query_receipt_tools(&pool, ReceiptRange::AllTime, 0, &in_clause()).await.unwrap();
+        assert_eq!(all.by_subscription.iter().find(|s| s.subscription_id == "s2").unwrap().call_count, 104);
+        assert_eq!(all.top[0].name, "Edit");
+
+        // 24h 走 requests 原始表: SQL 至少要对当前 schema 有效
+        let h = query_receipt_tools(&pool, ReceiptRange::Last24Hours, 0, &in_clause()).await.unwrap();
+        assert!(h.by_subscription.is_empty() && h.top.is_empty());
     }
 }

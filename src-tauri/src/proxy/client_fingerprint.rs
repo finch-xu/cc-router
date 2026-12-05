@@ -181,6 +181,9 @@ pub struct ClientContext {
     pub net_timing: Option<crate::proxy::net_timing::NetTimingFields>,
     /// 本次请求命中的规则插件记录 (JSON 数组, 见 `plugins/rules.rs`); 未命中或无规则插件为 None。
     pub plugins_applied: Option<String>,
+    /// 调试模式下翻译类入口 (`/v1/chat/completions` / `/v1/responses`) 翻译前的原始请求体;
+    /// pipeline 每个 attempt 用 attempt_id 落一份, 与该 attempt 的其余落盘文件关联。其余情况 None。
+    pub inbound_body_dump: Option<(crate::observability::body_dump::BodyDumpKind, bytes::Bytes)>,
 }
 
 impl ClientContext {

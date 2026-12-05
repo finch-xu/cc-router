@@ -1179,6 +1179,19 @@ export interface ReceiptSubItemDto {
   totals: ReceiptTotalsDto;
   /** 按当前价格表估算 (没有计价插件 / 没有匹配价格时没有) */
   cost?: CostLine;
+  /** 命中的单价 (与 cost 同一条价格规则, `plugins/pricing.rs::UnitPrice`) */
+  price?: UnitPrice;
+}
+
+/** 每 `per` 个 token 的单价; 缓存读 / 写没写时已按输入价补齐 */
+export interface UnitPrice {
+  currency: string;
+  per: number;
+  input: number;
+  output: number;
+  cache_read: number;
+  cache_write: number;
+  source: PricingSource;
 }
 
 export interface ReceiptVirtualModelItemDto {
@@ -1200,6 +1213,25 @@ export interface ReceiptDto {
   grand_total: ReceiptTotalsDto;
   /** 费用合计; 没有启用的计价插件时没有这个字段 */
   cost_totals?: CostTotals;
+  /** 工具调用 (`commands/receipts.rs::ReceiptToolsDto`) */
+  tools: ReceiptToolsDto;
+}
+
+export interface ReceiptToolsDto {
+  /** 按订阅的工具调用量, 与小票同口径 (只算小票里的虚拟模型); 过滤订阅 / 厂商时据此重算 */
+  by_subscription: ReceiptSubToolsDto[];
+  /** 调用最多的工具 (整段时间内全部请求, 不分订阅), 次数降序 */
+  top: { name: string; count: number }[];
+  /** 排行之外的其余调用次数 */
+  other_count: number;
+}
+
+export interface ReceiptSubToolsDto {
+  subscription_id: string;
+  provider_id: string;
+  subscription_deleted: boolean;
+  call_count: number;
+  request_count: number;
 }
 
 export type EventKind =
@@ -1698,3 +1730,14 @@ export type RebuildField =
   | "forward_headers"
   | "model_discovery_url"
   | "balance";
+
+/** 某条请求 (attempt) 的一个调试落盘文件 (`commands/debug.rs::DumpFileDto`) */
+export interface DumpFileDto {
+  /** client_request / upstream_request / upstream_response / client_*_request (翻译前) / 未来新增 */
+  kind: string;
+  file_name: string;
+  /** 绝对路径 */
+  path: string;
+  size: number;
+  modified_ms?: number | null;
+}

@@ -19,6 +19,11 @@
 //! 写盘失败只 `warn!` 不影响主流程, consumer 不停, 与现有 request_log 同哲学.
 
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::task::{Context, Poll};
+
+use bytes::{Bytes, BytesMut};
+use futures::Stream;
 
 use chrono::{DateTime, Local};
 use tokio::fs;
@@ -32,8 +37,11 @@ pub enum BodyDumpKind {
     UpstreamRequest,
     UpstreamResponse,
     /// `/v1/chat/completions` 入口收到的**翻译前**原始 Chat Completions 请求体.
-    /// attempt_id 是 handler 现造的随机 uuid, 与后续 attempt 三件套不关联 (翻译发生在 attempt 之前).
+    /// handler 存进 `ClientContext::inbound_body_dump`, pipeline 在每个 attempt 用 attempt_id 落一份,
+    /// 与该 attempt 的三件套同名关联.
     ClientChatCompletions,
+    /// `/v1/responses` 入口收到的**翻译前**原始 Responses 请求体, 落盘方式同上.
+    ClientResponses,
 }
 
 impl BodyDumpKind {
@@ -43,6 +51,7 @@ impl BodyDumpKind {
             BodyDumpKind::UpstreamRequest => "upstream_request",
             BodyDumpKind::UpstreamResponse => "upstream_response",
             BodyDumpKind::ClientChatCompletions => "client_chat_completions_request",
+            BodyDumpKind::ClientResponses => "client_responses_request",
         }
     }
 }
@@ -63,6 +72,73 @@ impl BodyDumpEntry {
             timestamp: Local::now(),
             body,
         }
+    }
+}
+
+/// 一个 attempt 的落盘目标 (只在 debug_mode 开时构造)。翻译类 dispatch 经
+/// `UpstreamHeaderCapture::dump` 拿到它, 再交给 `upstream::send_timed_dumped`。
+#[derive(Debug, Clone)]
+pub struct DumpTarget {
+    tx: mpsc::Sender<BodyDumpEntry>,
+    attempt_id: Uuid,
+}
+
+impl DumpTarget {
+    pub fn new(tx: mpsc::Sender<BodyDumpEntry>, attempt_id: Uuid) -> Self {
+        Self { tx, attempt_id }
+    }
+
+    /// channel 满时静默丢弃, 不影响主路径。
+    pub fn send(&self, kind: BodyDumpKind, body: Vec<u8>) {
+        let _ = self.tx.try_send(BodyDumpEntry::new(self.attempt_id, kind, body));
+    }
+
+    /// 包住上游字节流: 原样透出, 同时累积; 流结束或被丢弃 (客户端中途断开) 时把已收到的
+    /// 字节作为 `UpstreamResponse` 落一份。
+    pub fn tee<S>(&self, inner: S) -> DumpTee<S> {
+        DumpTee { inner, buf: Some(BytesMut::new()), target: self.clone() }
+    }
+}
+
+pub struct DumpTee<S> {
+    inner: S,
+    buf: Option<BytesMut>,
+    target: DumpTarget,
+}
+
+impl<S> DumpTee<S> {
+    fn flush(&mut self) {
+        if let Some(buf) = self.buf.take() {
+            self.target.send(BodyDumpKind::UpstreamResponse, buf.to_vec());
+        }
+    }
+}
+
+impl<S, E> Stream for DumpTee<S>
+where
+    S: Stream<Item = Result<Bytes, E>> + Unpin,
+{
+    type Item = Result<Bytes, E>;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let this = self.get_mut();
+        let next = Pin::new(&mut this.inner).poll_next(cx);
+        match &next {
+            Poll::Ready(Some(Ok(chunk))) => {
+                if let Some(buf) = this.buf.as_mut() {
+                    buf.extend_from_slice(chunk);
+                }
+            }
+            Poll::Ready(None) => this.flush(),
+            _ => {}
+        }
+        next
+    }
+}
+
+impl<S> Drop for DumpTee<S> {
+    fn drop(&mut self) {
+        self.flush();
     }
 }
 
@@ -125,6 +201,38 @@ mod tests {
         assert_eq!(BodyDumpKind::UpstreamRequest.suffix(), "upstream_request");
         assert_eq!(BodyDumpKind::UpstreamResponse.suffix(), "upstream_response");
         assert_eq!(BodyDumpKind::ClientChatCompletions.suffix(), "client_chat_completions_request");
+        assert_eq!(BodyDumpKind::ClientResponses.suffix(), "client_responses_request");
+    }
+
+    #[tokio::test]
+    async fn tee_passes_bytes_through_and_dumps_once_at_end() {
+        use futures::StreamExt;
+        let (tx, mut rx) = mpsc::channel::<BodyDumpEntry>(8);
+        let id = Uuid::new_v4();
+        let target = DumpTarget::new(tx, id);
+        let chunks: Vec<Result<Bytes, std::io::Error>> = vec![Ok(Bytes::from_static(b"ab")), Ok(Bytes::from_static(b"cd"))];
+        let mut tee = target.tee(futures::stream::iter(chunks));
+        let mut seen = Vec::new();
+        while let Some(c) = tee.next().await {
+            seen.extend_from_slice(&c.unwrap());
+        }
+        assert_eq!(seen, b"abcd");
+        drop(tee);
+        let e = rx.try_recv().unwrap();
+        assert_eq!((e.attempt_id, e.kind, e.body.as_slice()), (id, BodyDumpKind::UpstreamResponse, &b"abcd"[..]));
+        assert!(rx.try_recv().is_err(), "flush must happen only once");
+    }
+
+    #[tokio::test]
+    async fn tee_dumps_partial_body_when_dropped_early() {
+        use futures::StreamExt;
+        let (tx, mut rx) = mpsc::channel::<BodyDumpEntry>(8);
+        let target = DumpTarget::new(tx, Uuid::new_v4());
+        let chunks: Vec<Result<Bytes, std::io::Error>> = vec![Ok(Bytes::from_static(b"ab")), Ok(Bytes::from_static(b"cd"))];
+        let mut tee = target.tee(futures::stream::iter(chunks));
+        let _ = tee.next().await;
+        drop(tee);
+        assert_eq!(rx.try_recv().unwrap().body, b"ab");
     }
 
     #[tokio::test]

@@ -15,6 +15,8 @@ import {
   useTok,
   FooterCode,
 } from "./shared";
+import { ThemeCost } from "../CostSummary";
+import { ThemeTools } from "../ToolsSummary";
 
 const INK = "#1b1b1b";
 const GREEN = "#135e3d";
@@ -103,6 +105,8 @@ export function PharmacySlip({ dto, port }: ThemeSlipProps) {
           IN {tok(g.input_tokens)} &#183; OUT {tok(g.output_tokens)} &#183; C+{" "}
           {tok(g.cache_creation_tokens)} &#183; C- {tok(g.cache_read_tokens)}
         </div>
+        <ThemeCost dto={dto} muted={MUTED} />
+        <ThemeTools dto={dto} muted={MUTED} />
       </div>
 
       <div style={{ fontSize: 9, color: AMBER, marginTop: 10, lineHeight: 1.5 }}>

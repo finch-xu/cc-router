@@ -9,10 +9,9 @@ use futures::StreamExt;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 use tracing::{error, info, warn};
-use uuid::Uuid;
 
 use crate::error::AppError;
-use crate::observability::body_dump::{BodyDumpEntry, BodyDumpKind};
+use crate::observability::body_dump::BodyDumpKind;
 use crate::proxy::client_fingerprint::{self, ClientContext, RequestEntryKind};
 use crate::proxy::extractors::{format_http_version, HttpVersion};
 use crate::proxy::pipeline;
@@ -85,6 +84,7 @@ pub async fn messages(
         upstream_request_headers_log: None,
         upstream_response_headers_log: None,
         plugins_applied: None,
+        inbound_body_dump: None,
     }.with_monitor_identity(&headers, &parsed);
 
     info!(
@@ -185,6 +185,14 @@ pub async fn responses(
         .unwrap_or(false);
     let body_size = body.len();
 
+    // 调试模式: 翻译前的原始 Responses 请求也留一份 (pipeline 按 attempt 落盘)。
+    let inbound_body_dump = state
+        .settings
+        .read()
+        .await
+        .debug_mode
+        .then(|| (BodyDumpKind::ClientResponses, body.clone()));
+
     // OpenAI Responses → Anthropic Messages
     let anthropic_body = match request_to_anthropic(&parsed) {
         Ok(b) => b,
@@ -217,6 +225,7 @@ pub async fn responses(
         upstream_request_headers_log: None,
         upstream_response_headers_log: None,
         plugins_applied: None,
+        inbound_body_dump,
     }.with_monitor_identity(&headers, &parsed);
 
     info!(
@@ -532,14 +541,13 @@ pub async fn chat_completions(
     let is_streaming = parsed.get("stream").and_then(|v| v.as_bool()).unwrap_or(false);
     let body_size = body.len();
 
-    // 调试模式: 翻译前的原始 Chat 请求也留一份, 便于排查翻译层问题 (spec §6).
-    if state.settings.read().await.debug_mode {
-        let _ = state.body_dump_tx.try_send(BodyDumpEntry::new(
-            Uuid::new_v4(),
-            BodyDumpKind::ClientChatCompletions,
-            body.to_vec(),
-        ));
-    }
+    // 调试模式: 翻译前的原始 Chat 请求也留一份 (pipeline 按 attempt 落盘), 便于排查翻译层问题 (spec §6).
+    let inbound_body_dump = state
+        .settings
+        .read()
+        .await
+        .debug_mode
+        .then(|| (BodyDumpKind::ClientChatCompletions, body.clone()));
 
     // OpenAI Chat Completions → Anthropic Messages
     let anthropic_body = match chat_inbound::request_to_anthropic(&parsed) {
@@ -575,6 +583,7 @@ pub async fn chat_completions(
         upstream_request_headers_log: None,
         upstream_response_headers_log: None,
         plugins_applied: None,
+        inbound_body_dump,
     };
 
     info!(
@@ -849,6 +858,7 @@ pub async fn systemone(
         upstream_request_headers_log: None,
         upstream_response_headers_log: None,
         plugins_applied: None,
+        inbound_body_dump: None,
     };
     info!(%model, client_tool = ?ctx.info.tool, client_ip = ?ctx.ip, "proxy received /v1/systemone request");
     systemone::dispatch(&state, body, model, &ctx).await

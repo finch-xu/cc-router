@@ -81,7 +81,7 @@ export function validateReceipt(
     nodes = parsed.nodes;
     if (nodes) {
       // 引用了字段表里没有的字段: 只警告 (新字段装到旧 app 上就是空字符串)
-      const known = new Set([...FIELD_PATHS.top, ...FIELD_PATHS.group, ...FIELD_PATHS.line, "@index", "@first", "@last"]);
+      const known = new Set([...FIELD_PATHS.top, ...FIELD_PATHS.group, ...FIELD_PATHS.line, ...FIELD_PATHS.tool, "@index", "@first", "@last"]);
       for (const u of usedPaths(nodes)) {
         const p = u.path.join(".");
         if (!known.has(p)) warnings.push({ path: tplPath, code: "unknown_key", detail: `{{${p}}}` });
