@@ -1,0 +1,59 @@
+# Vooqi API provider. Configured from public documentation, not inference-tested.
+# Sources checked 2026-12-25:
+#   https://vooqi.xyz/docs/#base-url
+#   https://vooqi.xyz/docs/#claude-api
+#   https://vooqi.xyz/model-plaza
+# The sample model ID below is the documentation example, not a guarantee of
+# availability for every API-key group. No balance discovery is configured.
+
+id: vooqi
+display_name:
+  zh: "伍六七API"
+  zh-Hant: "伍六七API"
+  en: "Vooqi API"
+  ja: "Vooqi API"
+icon: ""
+category: aggregator
+description:
+  zh: "按量付费的多模型 API 中转服务，模型权限取决于 API 密钥分组。"
+  zh-Hant: "按量計費的多模型 API 中繼服務，模型存取依 API 金鑰群組而定。"
+  en: "Multi-model AI API gateway with usage-based paid billing; model access depends on the API-key group."
+  ja: "従量課金のマルチモデルAPI中継サービス。利用できるモデルはAPIキーのグループにより異なります。"
+homepage: "https://vooqi.xyz/"
+docs_url: "https://vooqi.xyz/docs/#claude-api"
+api_key_url: "https://vooqi.xyz/keys"
+
+compatibility: untested
+compatibility_notes:
+  zh: "依据公开文档配置，尚未执行推理或流式测试。请使用 Claude 分组密钥，并核对该密钥可用的模型 ID。自动模型发现暂不启用，示例模型来自文档。"
+  zh-Hant: "依公開文件設定，尚未執行推論或串流測試。請使用 Claude 群組金鑰，並核對該金鑰可用的模型 ID。自動模型探索暫不啟用，範例模型來自文件。"
+  en: "Configured from public documentation; inference and streaming are untested. Use a Claude-group API key and check its available model IDs. Automatic model discovery is disabled; the example model is from the documentation."
+  ja: "公開ドキュメントに基づく設定で、推論とストリーミングは未検証です。ClaudeグループのAPIキーを使用し、そのキーで利用できるモデルIDを確認してください。自動モデル検出は無効で、モデル例はドキュメントから引用しています。"
+
+endpoints:
+  - id: paygo
+    label:
+      zh: "按量付费 · Anthropic Messages"
+      zh-Hant: "按量計費 · Anthropic Messages"
+      en: "Pay-as-you-go · Anthropic Messages"
+      ja: "従量課金 · Anthropic Messages"
+    base_url: "https://vooqi.xyz"
+    messages_path: "/v1/messages"
+    billing: pay_as_you_go
+
+default_endpoint: paygo
+
+auth:
+  type: api_key
+  header_name: "x-api-key"
+  header_format: raw
+
+required_headers:
+  anthropic-version: "2023-06-01"
+
+forward_headers: []
+
+model_discovery:
+  enabled: false
+  example_models:
+    - "claude-sonnet-5-5"
