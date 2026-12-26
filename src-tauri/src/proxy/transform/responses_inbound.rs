@@ -25,7 +25,7 @@ use uuid::Uuid;
 use crate::error::{AppError, AppResult};
 use crate::proxy::transform::responses_common::{
     decode_reasoning_signature, effort_to_budget_tokens, encode_reasoning_signature,
-    ensure_max_tokens_covers_thinking,
+    ensure_max_tokens_covers_thinking, failure_message_from_event,
 };
 
 // ============================================================
@@ -560,6 +560,9 @@ impl AnthropicToResponsesSseConverter {
 
     /// 喂入一帧 Anthropic SSE (`event_name`, `data`), 返回若干 OpenAI Responses SSE 帧 (已序列化为字符串).
     pub fn feed(&mut self, event_name: &str, data: &Value) -> Vec<String> {
+        if self.completed {
+            return Vec::new();
+        }
         match event_name {
             "message_start" => self.handle_message_start(data),
             "content_block_start" => self.handle_content_block_start(data),
@@ -567,7 +570,8 @@ impl AnthropicToResponsesSseConverter {
             "content_block_stop" => self.handle_content_block_stop(data),
             "message_delta" => self.handle_message_delta(data),
             "message_stop" => self.handle_message_stop(),
-            "ping" | "error" => Vec::new(), // 忽略
+            "error" => self.handle_error(data),
+            "ping" => Vec::new(),
             _ => Vec::new(),
         }
     }
@@ -887,6 +891,27 @@ impl AnthropicToResponsesSseConverter {
             self.final_usage = u.clone();
         }
         Vec::new()
+    }
+
+    fn handle_error(&mut self, data: &Value) -> Vec<String> {
+        if self.response_id.is_empty() {
+            self.response_id = format!("resp_{}", Uuid::new_v4().simple());
+        }
+        self.completed = true;
+
+        let error_data = data.get("error").unwrap_or(data);
+        let code = error_data
+            .get("type")
+            .or_else(|| error_data.get("code"))
+            .cloned()
+            .unwrap_or(Value::Null);
+        let mut response = self.make_response_obj("failed", Value::Null);
+        response["error"] = json!({
+            "code": code,
+            "message": failure_message_from_event(data),
+        });
+
+        vec![self.emit("response.failed", json!({"response": response}))]
     }
 
     fn handle_message_stop(&mut self) -> Vec<String> {
@@ -1560,5 +1585,51 @@ mod tests {
         );
         let extra = conv.finalize_if_needed();
         assert!(extra.iter().any(|f| f.starts_with("event: response.completed")));
+    }
+
+    #[test]
+    fn sse_error_event_emits_failed_and_prevents_completed_after_eof() {
+        let mut conv = AnthropicToResponsesSseConverter::new();
+        let started = conv.feed(
+            "message_start",
+            &json!({"message":{"id":"msg_1","model":"claude"}}),
+        );
+        assert_eq!(started.len(), 2);
+
+        let failed = conv.feed(
+            "error",
+            &json!({
+                "type":"error",
+                "error":{"type":"overloaded_error","message":"model failed"},
+            }),
+        );
+        assert_eq!(failed.len(), 1);
+        let (name, body) = parse_emitted(&failed[0]);
+        assert_eq!(name, "response.failed");
+        assert_eq!(body["response"]["id"], "msg_1");
+        assert_eq!(body["response"]["status"], "failed");
+        assert_eq!(body["response"]["error"]["code"], "overloaded_error");
+        assert_eq!(body["response"]["error"]["message"], "model failed");
+
+        assert!(conv.feed("message_stop", &json!({})).is_empty());
+        assert!(conv.feed("error", &json!({"message":"duplicate"})).is_empty());
+        assert!(conv.finalize_if_needed().is_empty());
+    }
+
+    #[test]
+    fn sse_error_before_message_start_emits_failed_with_generated_id() {
+        let mut conv = AnthropicToResponsesSseConverter::new();
+        let failed = conv.feed(
+            "error",
+            &json!({"type":"error","error":{"type":"authentication_error","message":"bad key"}}),
+        );
+
+        assert_eq!(failed.len(), 1);
+        let (name, body) = parse_emitted(&failed[0]);
+        assert_eq!(name, "response.failed");
+        assert!(body["response"]["id"].as_str().unwrap().starts_with("resp_"));
+        assert_eq!(body["response"]["status"], "failed");
+        assert_eq!(body["response"]["error"]["message"], "bad key");
+        assert!(conv.finalize_if_needed().is_empty());
     }
 }
