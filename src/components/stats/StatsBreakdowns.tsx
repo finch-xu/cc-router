@@ -11,6 +11,7 @@ import { CLIENT_TOOLS_BY_ID, UNKNOWN_CLIENT_ICON } from "@/lib/clientTools";
 import { fmtCompact, fmtNum } from "@/lib/format";
 import { PURPOSE_META, PURPOSE_ORDER } from "@/lib/liveStats";
 import type { LogRange, PurposeChip } from "@/lib/requestLogQuery";
+import { CLIENT_TOOL_UNKNOWN_SENTINEL } from "@/types";
 import type {
   BreakdownDto,
   ClientToolId,
@@ -157,8 +158,9 @@ export function TokenFlowCard({
     return (mix?.clients ?? []).map((c) => {
       const meta = c.client_tool ? CLIENT_TOOLS_BY_ID[c.client_tool as ClientToolId] : undefined;
       const Icon = meta?.icon ?? UNKNOWN_CLIENT_ICON;
+      const client = c.client_tool ?? CLIENT_TOOL_UNKNOWN_SENTINEL;
       return {
-        key: c.client_tool ?? "__unknown__",
+        key: client,
         name: (
           <>
             <Icon size={13} />
@@ -166,7 +168,7 @@ export function TokenFlowCard({
           </>
         ),
         v: c.tokens,
-        href: logsHref(range, { client: c.client_tool ?? "__unknown__" }),
+        href: logsHref(range, { client }),
       };
     });
   }, [by, byVm, bySub, mix, range, subs, t]);
@@ -478,7 +480,7 @@ export function ToolTopCard({
                 key={`${it.client_tool ?? "?"}::${it.tool_name}`}
                 className="sx-row"
                 style={{ gridTemplateColumns: "minmax(80px, 150px) minmax(0, 1fr) 64px" }}
-                to={logsHref(range, { q: it.tool_name })}
+                to={logsHref(range, { q: it.tool_name, client: it.client_tool ?? CLIENT_TOOL_UNKNOWN_SENTINEL })}
                 title={`${it.tool_name} · ${client}`}
               >
                 <span className="n mono">
