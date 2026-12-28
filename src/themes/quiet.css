@@ -547,6 +547,8 @@
   padding: 8px 12px;
   color: var(--ink-2);
 }
+:where([data-theme~="quiet"]) .vm-gap-toggle:hover { color: var(--ink); }
+:where([data-theme~="quiet"]) .vm-gap-item:hover { background: var(--surface-2); }
 
 :where([data-theme~="quiet"]) .vrm-vm {
   background: var(--surface-3);

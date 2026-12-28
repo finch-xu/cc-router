@@ -288,13 +288,24 @@ check("列表外: 没有模型列表时不提示", !outsideModelList("x", []));
   const haiku = buildRouteMap(VM(["DeepSeek", "qoder"], "sequential", "model-haiku"), rmap, wed10, false);
   check("路由图: haiku 一周缺口小时数", haiku.gapHours === 64.5, String(haiku.gapHours));
   check("路由图: haiku 第一个缺口", same(haiku.firstGap, { weekday: 1, from: 0, to: 1 }), JSON.stringify(haiku.firstGap));
+  check("路由图: haiku 缺口列表按周排序且首项一致",
+    haiku.gaps.length > 0 && same(haiku.gaps[0], haiku.firstGap)
+      && haiku.gaps.every((gap, i) => i === 0 || gap.weekday > haiku.gaps[i - 1].weekday
+        || (gap.weekday === haiku.gaps[i - 1].weekday && gap.from >= haiku.gaps[i - 1].to)));
+  check("路由图: 缺口列表时长等于缺口小时数",
+    haiku.gaps.reduce((sum, gap) => sum + (gap.to - gap.from) / 2, 0) === haiku.gapHours);
   check("路由图: opus 例没有缺口", m1.gapHours === 0 && m1.firstGap === null);
+  check("路由图: opus 缺口列表为空", m1.gaps.length === 0);
   check("路由图: 缺口不看瞬时状态", buildRouteMap(VM(["cool"]), rmap, wed10, true).gapHours === 0);
   check("路由图: 周日夜不跨到周一, 缺口从周一 0 点起", same(buildRouteMap(VM(["qoder"]), rmap, wed10, false).firstGap, { weekday: 1, from: 0, to: 16 }));
   {
     const monAm = SUB("monAm", {}, { opus: [R([1], "00:00", "12:00", "m")] });
+    const monAmMap = buildRouteMap(VM(["monAm"]), new Map([["monAm", monAm]]), wed10, false);
     check("路由图: 缺口第一段截到当天结束",
-      same(buildRouteMap(VM(["monAm"]), new Map([["monAm", monAm]]), wed10, false).firstGap, { weekday: 1, from: 24, to: 48 }));
+      same(monAmMap.firstGap, { weekday: 1, from: 24, to: 48 }));
+    check("路由图: 缺口列表按天切分",
+      same(monAmMap.gaps.slice(0, 2), [{ weekday: 1, from: 24, to: 48 }, { weekday: 2, from: 0, to: 48 }])
+        && monAmMap.gaps.length === 7);
   }
 
   const fbSubs = new Map([
@@ -308,7 +319,7 @@ check("列表外: 没有模型列表时不提示", !outsideModelList("x", []));
   check("路由图: fallback 透传 / 兜底槽 / 翻译类未配兜底槽被跳过",
     same(fb.groups.map((g) => [g.rows[0].model, g.rank]), [[null, "first"], ["fb-model", "backup"], [null, null]]));
   check("路由图: fallback 行 usable (翻译类未配兜底槽为假)", same(fb.groups.map((g) => g.rows[0].usable), [true, true, false]));
-  check("路由图: fallback 没有缺口概念", fb.gapHours === 0 && fb.firstGap === null);
+  check("路由图: fallback 没有缺口概念", fb.gapHours === 0 && fb.firstGap === null && fb.gaps.length === 0);
   check("路由图: fallback 摘要的透传模型为空", same(fb.summary, { kind: "first", sub: "pass" }), JSON.stringify(fb.summary));
   const jevSubs = new Map([
     ["j1", SUB("j1", { jev: "clef-pro" }, {}, { model_discovery: { example_models: [] } })],
@@ -319,6 +330,7 @@ check("列表外: 没有模型列表时不提示", !outsideModelList("x", []));
   check("路由图: jev 行 Jev 槽 / 端点示例模型 / 透传",
     same(jv.groups.map((g) => [g.rows[0].kind, g.rows[0].model, g.rows[0].days]), [["fixed", "clef-pro", null], ["fixed", "ex-model", null], ["fixed", null, null]]));
   check("路由图: jev 行都 usable (透传也会发请求)", jv.groups.every((g) => g.rows[0].usable));
+  check("路由图: jev 没有缺口概念", jv.gapHours === 0 && jv.firstGap === null && jv.gaps.length === 0);
 
   // 整页一张配色表: 全部虚拟模型 (含 fallback 兜底槽与 jev 模型) 各行的模型; 缺失订阅不计
   const pageSubs = new Map([...rmap,

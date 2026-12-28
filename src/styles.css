@@ -3079,6 +3079,51 @@ html:not([data-platform="macos"]) .main.flush > .page-bar { height: calc(52px + 
   border: 1.4px dashed var(--err);
   border-radius: 10px;
 }
+.vm-gap-summary {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.vm-gap-summary > span { flex: 1 1 260px; min-width: 0; }
+.vm-gap-toggle,
+.vm-gap-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+}
+.vm-gap-toggle { flex: 0 0 auto; padding: 2px 0; text-decoration: underline; text-underline-offset: 2px; }
+.vm-gap-toggle:hover { color: var(--ink); }
+.vm-gap-toggle:focus-visible,
+.vm-gap-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.vm-gap-toggle-icon { transition: transform 140ms ease; }
+.vm-gap-toggle-icon.open { transform: rotate(180deg); }
+.vm-gap-list {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding: 8px 0 0;
+  border-top: 1px solid color-mix(in srgb, var(--err) 35%, transparent);
+  list-style: none;
+}
+.vm-gap-list li { min-width: 0; }
+.vm-gap-item {
+  justify-content: space-between;
+  width: 100%;
+  min-width: 0;
+  padding: 4px 6px;
+  text-align: left;
+  border-radius: 5px;
+}
+.vm-gap-item:hover { background: color-mix(in srgb, var(--err-bg) 65%, transparent); }
+.vm-gap-item > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.vm-gap-duration { flex: 0 0 auto; opacity: 0.78; white-space: nowrap; }
 
 /* 订阅编辑页: 槽位分时段编辑 (SlotScheduleEditor, 设计稿 Subscription.dc.html) */
 .sched-ed { display: flex; flex-direction: column; gap: 16px; }
