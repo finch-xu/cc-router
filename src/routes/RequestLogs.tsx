@@ -4,7 +4,7 @@
  * 同一次入站请求里失败的尝试 (同 trace_id) 缩进挂在最终那次下面。
  * 筛选与页码全在 URL 里 (lib/requestLogQuery.ts); 点一行进整页详情 /request-logs/:id。
  */
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Download, RefreshCw, ScrollText, Search, X } from "lucide-react";
@@ -122,26 +122,29 @@ export function RequestLogsPage() {
     refetchInterval: live ? 5_000 : false,
   });
 
-  const update = (patch: Partial<LogQuery>, keepPage = false) => {
+  const update = useCallback((patch: Partial<LogQuery>, keepPage = false) => {
     const next = { ...query, ...patch, page: keepPage ? (patch.page ?? query.page) : 1 };
     setSearchParams(toSearch(next), { replace: true });
-  };
+  }, [query, setSearchParams]);
 
-  // 搜索框: 停止输入 300ms 后写进 URL
+  function clearFilters() {
+    setSearch("");
+    setSearchParams(toSearch({ ...parseLogQuery(new URLSearchParams()), range: query.range }));
+  }
+
+  // 输入期间若切换筛选条件，取消旧定时器，基于最新的 URL 写入搜索词。
   useEffect(() => setSearch(query.q), [query.q]);
   useEffect(() => {
-    if (search === query.q) return;
+    if (search.trim() === query.q) return;
     const id = window.setTimeout(() => update({ q: search }), 300);
     return () => window.clearTimeout(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search]);
+  }, [search, query.q, update]);
 
   const total = list.data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   useEffect(() => {
     if (list.data && total > 0 && query.page > totalPages) update({ page: totalPages }, true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [list.data, total, totalPages, query.page]);
+  }, [list.data, total, totalPages, query.page, update]);
 
   const groups = useMemo(() => groupByTrace(list.data?.items ?? []), [list.data]);
   const subsById = useMemo(() => new Map((subs.data ?? []).map((s) => [s.id, s])), [subs.data]);
@@ -300,7 +303,7 @@ export function RequestLogsPage() {
               message={narrowed || query.range !== "all" ? t("requestLogs.empty.filtered") : t("requestLogs.empty.none")}
               action={
                 narrowed ? (
-                  <button className="btn sm" onClick={() => setSearchParams(toSearch({ ...parseLogQuery(new URLSearchParams()), range: query.range }))} type="button">
+                  <button className="btn sm" onClick={clearFilters} type="button">
                     {t("requestLogs.clearFilter")}
                   </button>
                 ) : undefined
