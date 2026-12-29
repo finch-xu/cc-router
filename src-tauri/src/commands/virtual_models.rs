@@ -83,6 +83,21 @@ pub async fn update_virtual_model(
 
     let mut guard = state.virtual_models.write().await;
     if let Some(cfg) = guard.get_mut(&vm_name) {
+        if cfg.subscription_ids != deduped {
+            // 内置虚拟模型绑定变更会影响巡检挑选的探测模型，使在途旧探测结果失效。
+            let affected: std::collections::HashSet<Uuid> = cfg
+                .subscription_ids
+                .iter()
+                .copied()
+                .chain(deduped.iter().copied())
+                .collect();
+            for id in affected {
+                if let Some(rt) = state.get_subscription(&id).await {
+                    let mut g = rt.write().await;
+                    g.health_revision = g.health_revision.wrapping_add(1);
+                }
+            }
+        }
         cfg.mode = input.mode;
         cfg.subscription_ids = deduped;
         cfg.last_used_index = 0;
