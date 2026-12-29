@@ -203,6 +203,17 @@ async fn save_custom_model(
     store::save_mode_on(&mut tx, &name, input.mode).await?;
     store::save_targets_on(&mut tx, &name, &ids, &upstream_models).await?;
     tx.commit().await?;
+    // Custom targets are also used as probe models. Invalidate probes of both
+    // the old and new bindings before publishing a different route snapshot.
+    let affected: std::collections::HashSet<_> = ids.iter().copied()
+        .chain(models.get(&name).into_iter().flat_map(|model| model.subscription_ids.iter().copied()))
+        .collect();
+    for id in affected {
+        if let Some(rt) = state.get_subscription(&id).await {
+            let mut guard = rt.write().await;
+            guard.health_revision = guard.health_revision.wrapping_add(1);
+        }
+    }
     models.insert(name.clone(), VirtualModelConfig {
         name,
         mode: input.mode,
@@ -226,6 +237,14 @@ pub async fn delete_custom_virtual_model(state: State<'_, AppState>, name: Strin
     sqlx::query("DELETE FROM virtual_model_config WHERE virtual_model_name = ?")
         .bind(vm.as_str()).execute(&mut *tx).await?;
     tx.commit().await?;
+    // Removing a route can change the fallback model selected for its subscriptions.
+    let affected: std::collections::HashSet<_> = models[&vm].subscription_ids.iter().copied().collect();
+    for id in affected {
+        if let Some(rt) = state.get_subscription(&id).await {
+            let mut guard = rt.write().await;
+            guard.health_revision = guard.health_revision.wrapping_add(1);
+        }
+    }
     models.remove(&vm);
     state.session_affinity.lock().unwrap_or_else(|e| e.into_inner()).clear_model(&vm);
     Ok(())

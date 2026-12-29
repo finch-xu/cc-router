@@ -641,6 +641,16 @@ pub async fn update_subscription(
 
     {
         let mut guard = rt.write().await;
+        // A probe using the previous connection/model/key snapshot cannot certify
+        // settings applied while its network request is in flight.
+        if patch.model_slots.is_some()
+            || patch.slot_efforts.is_some()
+            || patch.extra_headers.is_some()
+            || resnapshot.is_some()
+            || patch.connection.is_some()
+        {
+            guard.health_revision = guard.health_revision.wrapping_add(1);
+        }
         if let Some(name) = patch.display_name {
             guard.row.display_name = name;
         }
@@ -753,6 +763,7 @@ pub async fn rebuild_subscription_connection(state: State<'_, AppState>, id: Str
         })?;
         if !changes.is_empty() {
             rebuild::apply(&mut guard.row, plan);
+            guard.health_revision = guard.health_revision.wrapping_add(1);
             guard.row.updated_at = Utc::now();
             store::update_row(&state.db, &guard.row).await?;
         }
@@ -781,6 +792,7 @@ pub async fn update_subscription_key(
         {
             let mut guard = rt.write().await;
             guard.row.api_key = new_key;
+            guard.health_revision = guard.health_revision.wrapping_add(1);
             guard.row.is_auth_failed = false;
             guard.row.last_error_message = None;
             guard.last_error_message = None;
@@ -836,6 +848,7 @@ pub async fn set_subscription_enabled(
     {
         let mut guard = rt.write().await;
         guard.row.enabled = enabled;
+        guard.health_revision = guard.health_revision.wrapping_add(1);
         guard.row.updated_at = Utc::now();
     }
 
@@ -1337,6 +1350,7 @@ pub async fn update_slot_schedules(
         let mut g = rt.write().await;
         check_schedules_for(g.row.endpoint_protocol, &schedules)?;
         g.row.slot_schedules = schedules;
+        g.health_revision = g.health_revision.wrapping_add(1);
         g.row.updated_at = Utc::now();
         g.row.clone()
     };

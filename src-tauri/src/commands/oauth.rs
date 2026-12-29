@@ -561,6 +561,7 @@ pub async fn update_kiro_disguise_fields(
     {
         let mut g = rt.write().await;
         g.row.oauth_metadata = new_metadata;
+        g.health_revision = g.health_revision.wrapping_add(1);
         g.row.updated_at = Utc::now();
     }
     Ok(())
