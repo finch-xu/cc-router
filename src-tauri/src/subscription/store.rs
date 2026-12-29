@@ -369,6 +369,8 @@ pub async fn update_api_key(pool: &SqlitePool, id: &Uuid, new_key: &str) -> AppR
     Ok(())
 }
 
+/// 配置快照可能早于最近一次状态变化。启停和错误状态分别由
+/// `update_enabled` 和 `update_auth_failed` 等专用写入路径维护。
 pub async fn update_row(pool: &SqlitePool, sub: &SubscriptionRow) -> AppResult<()> {
     let required_json = serde_json::to_string(&sub.required_headers)?;
     let header_policy_json = serde_json::to_string(&sub.header_policy)?;
@@ -387,7 +389,7 @@ pub async fn update_row(pool: &SqlitePool, sub: &SubscriptionRow) -> AppResult<(
             model_slot_fallback = ?, model_slot_jev = ?,
             slot_efforts = ?,
             token_quotas = ?,
-            enabled = ?, is_auth_failed = ?, last_error_message = ?, updated_at = ?,
+            updated_at = ?,
             base_url = ?, messages_path = ?, auth_header_name = ?, auth_header_format = ?,
             required_headers = ?, forward_headers = ?, header_policy = ?, extra_headers = ?,
             model_discovery = ?, balance_discovery = ?,
@@ -406,9 +408,6 @@ pub async fn update_row(pool: &SqlitePool, sub: &SubscriptionRow) -> AppResult<(
     .bind(&sub.model_slots.jev)
     .bind(slot_efforts_json)
     .bind(token_quotas_json)
-    .bind(sub.enabled as i64)
-    .bind(sub.is_auth_failed as i64)
-    .bind(&sub.last_error_message)
     .bind(sub.updated_at.timestamp_millis())
     .bind(&sub.base_url)
     .bind(&sub.messages_path)
@@ -691,6 +690,46 @@ mod tests {
             .await
             .expect("run migrations");
         pool
+    }
+
+    #[tokio::test]
+    async fn config_save_preserves_newer_subscription_state() {
+        let pool = migrated_pool().await;
+        let mut row = SubscriptionRow::test_fixture("anthropic", "default");
+        insert(&pool, &row).await.unwrap();
+
+        update_auth_failed(&pool, &row.id, true, Some("HTTP 401"))
+            .await
+            .unwrap();
+        row.display_name = "renamed".into();
+        update_row(&pool, &row).await.unwrap();
+
+        let loaded = load_runtime(&pool).await.unwrap();
+        let rt = loaded[&row.id].read().await;
+        assert_eq!(rt.row.display_name, "renamed");
+        assert!(rt.row.is_auth_failed);
+        assert_eq!(rt.last_error_message.as_deref(), Some("HTTP 401"));
+    }
+
+    #[tokio::test]
+    async fn config_save_cannot_restore_cleared_errors_or_reenable_a_subscription() {
+        let pool = migrated_pool().await;
+        let mut row = SubscriptionRow::test_fixture("anthropic", "default");
+        row.is_auth_failed = true;
+        row.last_error_message = Some("HTTP 401".into());
+        insert(&pool, &row).await.unwrap();
+
+        update_enabled(&pool, &row.id, false).await.unwrap();
+        update_auth_failed(&pool, &row.id, false, None).await.unwrap();
+        row.display_name = "renamed".into();
+        update_row(&pool, &row).await.unwrap();
+
+        let loaded = load_runtime(&pool).await.unwrap();
+        let rt = loaded[&row.id].read().await;
+        assert_eq!(rt.row.display_name, "renamed");
+        assert!(!rt.row.enabled);
+        assert!(!rt.row.is_auth_failed);
+        assert!(rt.last_error_message.is_none());
     }
 
     /// insert → load_runtime → update_row → load_runtime 的完整往返。
