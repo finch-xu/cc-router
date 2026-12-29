@@ -37,6 +37,33 @@ export function median(values: number[]): number | null {
   return s[Math.floor(s.length / 2)];
 }
 
+export function medianTtft(rows: readonly LiveRequest[]): number | null {
+  return median(rows.filter(isOk).map((r) => r.ttft_ms).filter((value): value is number => value != null));
+}
+
+export function ttftBuckets(rows: readonly LiveRequest[], now: number, windowMs: number, n: number): (number | null)[] {
+  return buckets(rows, now, windowMs, n).map(medianTtft);
+}
+
+export type SparkPoint = readonly [index: number, value: number];
+
+export function sparklineSegments(values: readonly (number | null)[]): SparkPoint[][] {
+  const segments: SparkPoint[][] = [];
+  let segment: SparkPoint[] = [];
+
+  values.forEach((value, index) => {
+    if (value == null) {
+      if (segment.length) segments.push(segment);
+      segment = [];
+    } else {
+      segment.push([index, value]);
+    }
+  });
+
+  if (segment.length) segments.push(segment);
+  return segments;
+}
+
 export interface TokenParts {
   cacheRead: number;
   cacheWrite: number;
