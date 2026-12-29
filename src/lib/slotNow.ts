@@ -1,16 +1,18 @@
 // 订阅某个四槽位「此刻」的生效模型, 供订阅列表 / 实时路由 / 虚拟模型页显示。
 // 纯 TS (scripts/check-slot-schedule.mjs 直接 import): 只许 type-only import 与同样纯的模块。
-import { effectiveModel, type WallClock } from "@/lib/slotSchedule";
+import { effectiveChoice, type WallClock } from "@/lib/slotSchedule";
 import type { FourSlot, SubscriptionDto } from "@/types";
 
 /** 订阅的 slot 槽在 at 时刻的生效模型 (null = 此刻不提供)。 */
 export function slotModelAt(sub: SubscriptionDto, slot: FourSlot, at: WallClock): string | null {
-  return effectiveModel(sub.model_slots[slot] ?? "", sub.slot_schedules?.[slot] ?? [], at);
+  return slotNow(sub, slot, at).model;
 }
 
 export interface SlotNowView {
   /** 此刻生效模型; null = 此刻不提供 */
   model: string | null;
+  /** 当前时段的强度覆盖，未指定时继承槽位设置。 */
+  effort?: string;
   /** 槽位设了时段规则 (显示「分时段」标记) */
   scheduled: boolean;
   /** 默认为空且没有规则: 这个槽位永远不会被调用 */
@@ -24,9 +26,14 @@ export interface SlotNowView {
 export function slotNow(sub: SubscriptionDto, slot: FourSlot, clock: WallClock | null): SlotNowView {
   const rules = sub.slot_schedules?.[slot] ?? [];
   const scheduled = rules.length > 0;
-  const model = clock ? slotModelAt(sub, slot, clock) : (sub.slot_models_now?.[slot] ?? null);
+  const choice = clock ? effectiveChoice(sub.model_slots[slot] ?? "", rules, clock) : null;
+  const model = choice ? choice.model : (sub.slot_models_now?.[slot] ?? null);
+  // 后端快照只含模型，同名模型可能有不同强度。时钟就绪前不猜测时段强度。
+  const pendingOverride = !clock && rules.some((r) => r.effort?.trim());
+  const effort = pendingOverride ? undefined : choice?.effort ?? sub.slot_efforts?.[slot];
   return {
     model,
+    effort,
     scheduled,
     neverCalled: !scheduled && (sub.model_slots[slot] ?? "").trim() === "",
   };
