@@ -599,6 +599,9 @@ impl AnthropicToResponsesSseConverter {
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
+        if let Some(usage) = msg.and_then(|m| m.get("usage")) {
+            self.absorb_usage(usage);
+        }
 
         let response_obj = self.make_response_obj("in_progress", Value::Null);
         vec![
@@ -883,10 +886,18 @@ impl AnthropicToResponsesSseConverter {
                 self.final_stop_reason = sr.to_string();
             }
         }
-        if let Some(u) = data.get("usage") {
-            self.final_usage = u.clone();
+        if let Some(usage) = data.get("usage") {
+            self.absorb_usage(usage);
         }
         Vec::new()
+    }
+
+    fn absorb_usage(&mut self, usage: &Value) {
+        for field in ["input_tokens", "output_tokens"] {
+            if let Some(value) = usage.get(field).and_then(Value::as_i64) {
+                self.final_usage[field] = json!(value);
+            }
+        }
     }
 
     fn handle_message_stop(&mut self) -> Vec<String> {
@@ -1560,5 +1571,29 @@ mod tests {
         );
         let extra = conv.finalize_if_needed();
         assert!(extra.iter().any(|f| f.starts_with("event: response.completed")));
+    }
+
+    #[test]
+    fn sse_usage_preserves_input_tokens_from_message_start() {
+        let mut conv = AnthropicToResponsesSseConverter::new();
+        conv.feed(
+            "message_start",
+            &json!({
+                "message": {
+                    "id": "msg_1",
+                    "model": "claude",
+                    "usage": {"input_tokens": 7},
+                },
+            }),
+        );
+        conv.feed("message_delta", &json!({"usage":{"output_tokens":9}}));
+        let completed = conv.feed("message_stop", &json!({}));
+
+        assert_eq!(completed.len(), 1);
+        let (name, body) = parse_emitted(&completed[0]);
+        assert_eq!(name, "response.completed");
+        assert_eq!(body["response"]["usage"]["input_tokens"], 7);
+        assert_eq!(body["response"]["usage"]["output_tokens"], 9);
+        assert_eq!(body["response"]["usage"]["total_tokens"], 16);
     }
 }
