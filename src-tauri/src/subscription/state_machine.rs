@@ -3,15 +3,14 @@
 //! 每次转换都是原子的：调用方持有 `SubscriptionRuntime` 的写锁，调用一个
 //! `apply(...)`；副作用仅限于更新 DB 和发事件。
 //!
-//! 冷却定时器用 `tokio::spawn` + `sleep_until` 实现：到期后回调再次
-//! 调用 `apply(CooldownExpired)`。
+//! 冷却定时器到期时携带原定的截止时间，避免旧定时器提前结束新一轮冷却。
 
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use sqlx::SqlitePool;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{mpsc, RwLock};
@@ -30,7 +29,9 @@ pub enum Event {
     RequestSucceeded,
     HttpStatus(u16),
     NetworkError,
-    CooldownExpired,
+    CooldownExpired {
+        expected_until: DateTime<Utc>,
+    },
     UserEnable,
     UserDisable,
     UserUpdateKey,
@@ -47,7 +48,7 @@ pub enum Event {
 pub struct Transition {
     pub state_changed: bool,
     pub new_state: SubscriptionState,
-    pub schedule_cooldown: Option<Duration>,
+    pub schedule_cooldown: Option<(Duration, DateTime<Utc>)>,
 }
 
 pub fn apply<'a>(
@@ -155,14 +156,22 @@ pub fn apply<'a>(
             }
         }
 
-        if let Some(duration) = transition.schedule_cooldown {
+        if let Some((duration, expected_until)) = transition.schedule_cooldown {
             let pool = pool.clone();
             let app = app.clone();
             let event_tx_clone = event_tx.clone();
             let rt = rt.clone();
             tokio::spawn(async move {
                 tokio::time::sleep(duration).await;
-                if let Err(e) = apply(&pool, &app, &event_tx_clone, rt, Event::CooldownExpired).await {
+                if let Err(e) = apply(
+                    &pool,
+                    &app,
+                    &event_tx_clone,
+                    rt,
+                    Event::CooldownExpired { expected_until },
+                )
+                .await
+                {
                     warn!(?e, "cooldown apply 失败");
                 }
             });
@@ -177,7 +186,7 @@ fn describe_event(e: &Event) -> &'static str {
         Event::RequestSucceeded => "request_succeeded",
         Event::HttpStatus(_) => "http_status",
         Event::NetworkError => "network_error",
-        Event::CooldownExpired => "cooldown_expired",
+        Event::CooldownExpired { .. } => "cooldown_expired",
         Event::UserEnable => "user_enable",
         Event::UserDisable => "user_disable",
         Event::UserUpdateKey => "user_update_key",
@@ -228,8 +237,13 @@ fn transition(
             SubscriptionState::Disabled
         }
 
-        // rate_limited / quota_exhausted ============
-        (SubscriptionState::RateLimited | SubscriptionState::QuotaExhausted, Event::CooldownExpired) => {
+        // 冷却到期 =================================
+        (
+            SubscriptionState::RateLimited
+            | SubscriptionState::QuotaExhausted
+            | SubscriptionState::TransientError,
+            Event::CooldownExpired { expected_until },
+        ) if rt.cooldown_until.as_ref() == Some(expected_until) => {
             rt.consecutive_errors = 0;
             SubscriptionState::Healthy
         }
@@ -239,10 +253,6 @@ fn transition(
         }
 
         // transient_error ==========================
-        (SubscriptionState::TransientError, Event::CooldownExpired) => {
-            rt.consecutive_errors = 0;
-            SubscriptionState::Healthy
-        }
         (SubscriptionState::TransientError, Event::RequestSucceeded) => {
             rt.consecutive_errors = 0;
             rt.transient_error_level = 0;
@@ -342,7 +352,7 @@ fn transition(
         Transition {
             state_changed: new_state != prev_state,
             new_state,
-            schedule_cooldown,
+            schedule_cooldown: schedule_cooldown.zip(rt.cooldown_until),
         },
         id,
         last_error_update,
@@ -478,7 +488,8 @@ mod tests {
         for _ in 0..3 {
             transition(&mut rt, &Event::HttpStatus(500));
         }
-        let (t, _, _) = transition(&mut rt, &Event::CooldownExpired);
+        let expected_until = rt.cooldown_until.unwrap();
+        let (t, _, _) = transition(&mut rt, &Event::CooldownExpired { expected_until });
         assert!(t.state_changed);
         assert_eq!(rt.state, SubscriptionState::Healthy);
     }
@@ -506,7 +517,12 @@ mod tests {
         let mut rt = runtime();
         transition(&mut rt, &Event::HttpStatus(401));
         assert_eq!(rt.state, SubscriptionState::AuthFailed);
-        let (t, _, _) = transition(&mut rt, &Event::CooldownExpired);
+        let (t, _, _) = transition(
+            &mut rt,
+            &Event::CooldownExpired {
+                expected_until: Utc::now(),
+            },
+        );
         assert!(!t.state_changed);
         let (t, _, _) = transition(&mut rt, &Event::UserUpdateKey);
         assert!(t.state_changed);
@@ -536,6 +552,42 @@ mod tests {
 
         let (t, _, _) = transition(&mut rt, &Event::UserManualReset);
         assert!(t.state_changed);
+        assert_eq!(rt.state, SubscriptionState::Healthy);
+        assert!(rt.cooldown_until.is_none());
+    }
+
+    #[test]
+    fn stale_cooldown_expiration_does_not_end_new_cooldown() {
+        let mut rt = runtime();
+        let (first, _, _) = transition(&mut rt, &Event::HttpStatus(429));
+        let (_, old_until) = first.schedule_cooldown.unwrap();
+
+        transition(&mut rt, &Event::UserManualReset);
+        let (second, _, _) = transition(
+            &mut rt,
+            &Event::UpstreamSseError {
+                is_quota_exhausted: true,
+            },
+        );
+        let (_, new_until) = second.schedule_cooldown.unwrap();
+
+        let (stale, _, _) = transition(
+            &mut rt,
+            &Event::CooldownExpired {
+                expected_until: old_until,
+            },
+        );
+        assert!(!stale.state_changed);
+        assert_eq!(rt.state, SubscriptionState::QuotaExhausted);
+        assert_eq!(rt.cooldown_until, Some(new_until));
+
+        let (current, _, _) = transition(
+            &mut rt,
+            &Event::CooldownExpired {
+                expected_until: new_until,
+            },
+        );
+        assert!(current.state_changed);
         assert_eq!(rt.state, SubscriptionState::Healthy);
         assert!(rt.cooldown_until.is_none());
     }
@@ -612,7 +664,8 @@ mod tests {
             &Event::UpstreamSseError { is_quota_exhausted: true },
         );
         assert_eq!(rt.state, SubscriptionState::QuotaExhausted);
-        let (t, _, _) = transition(&mut rt, &Event::CooldownExpired);
+        let expected_until = rt.cooldown_until.unwrap();
+        let (t, _, _) = transition(&mut rt, &Event::CooldownExpired { expected_until });
         assert!(t.state_changed);
         assert_eq!(rt.state, SubscriptionState::Healthy);
     }
