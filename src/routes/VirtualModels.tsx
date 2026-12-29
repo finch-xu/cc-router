@@ -1,7 +1,7 @@
 import { CustomVirtualModels } from "@/components/virtual-models/CustomVirtualModels";
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
-import { Check, Layers, Search, SlidersHorizontal } from "lucide-react";
+import { Check, ChevronDown, Layers, Search, SlidersHorizontal } from "lucide-react";
 import "@/components/virtual-models/custom-models.css";
 import {
   Dialog,
@@ -15,7 +15,7 @@ import { ProviderLogo } from "@/components/ProviderLogo";
 import { StarPrompt } from "@/components/StarPrompt";
 import { ViewTimeBar } from "@/components/schedule/ViewTimeBar";
 import { VmRouteMap } from "@/components/schedule/VmRouteMap";
-import { buildRouteMap, pageModelColors, type RouteMapData } from "@/components/schedule/routeMap";
+import { buildRouteMap, pageModelColors, type RouteGap, type RouteMapData } from "@/components/schedule/routeMap";
 import { useHostClock } from "@/hooks/useHostClock";
 import { useSubscriptions } from "@/hooks/useSubscriptions";
 import { useCustomVirtualModels, useVirtualModels, useUpdateVirtualModel } from "@/hooks/useVirtualModels";
@@ -114,6 +114,7 @@ export function VirtualModelsPage() {
               at={subsReady ? at : null}
               isNow={isNow}
               colors={colors}
+              onPick={setSelected}
             />
           ))}
         </div>
@@ -145,9 +146,13 @@ function summaryText(summary: RouteMapData["summary"], t: TFunction): string {
 }
 
 /** 一周缺口的例子:「周六 08:00–24:00」。 */
-function gapExample(gap: NonNullable<RouteMapData["firstGap"]>, t: TFunction): string {
+function gapExample(gap: RouteGap, t: TFunction): string {
   const day = t("schedule.day.one", { d: t(`schedule.wd.${gap.weekday}`) });
   return `${day} ${hhmm(gap.from * 30)}–${hhmm(gap.to * 30)}`;
+}
+
+function gapHours(gap: RouteGap): number {
+  return (gap.to - gap.from) / 2;
 }
 
 function VirtualModelCard({
@@ -157,6 +162,7 @@ function VirtualModelCard({
   at,
   isNow,
   colors,
+  onPick,
 }: {
   vm: VirtualModelDto;
   subsMap: Map<string, SubscriptionDto>;
@@ -165,10 +171,12 @@ function VirtualModelCard({
   at: WallClock | null;
   isNow: boolean;
   colors: Map<string, ModelColor>;
+  onPick(at: WallClock): void;
 }) {
   const { t } = useT();
   const updateMut = useUpdateVirtualModel();
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [gapsOpen, setGapsOpen] = useState(false);
   const meta = VM_META[vm.name];
 
   function update(mode: RoutingMode, subscription_ids: string[]) {
@@ -249,10 +257,45 @@ function VirtualModelCard({
         )}
       </div>
 
-      {data && !unbound && data.gapHours > 0 && data.firstGap && (
-        <div className="vm-gap">
-          {t("schedule.map.gap", { n: data.gapHours, example: gapExample(data.firstGap, t), vm: vm.name })}
-        </div>
+      {data && !unbound && data.gaps.length > 0 && data.firstGap && (
+        <section className="vm-gap" aria-label={t("schedule.map.gap.aria", { vm: vm.name })}>
+          <div className="vm-gap-summary">
+            <span>
+              {t("schedule.map.gap", { n: data.gapHours, example: gapExample(data.firstGap, t), vm: vm.name })}
+            </span>
+            <button
+              type="button"
+              className="vm-gap-toggle"
+              aria-expanded={gapsOpen}
+              onClick={() => setGapsOpen((open) => !open)}
+            >
+              <ChevronDown size={15} aria-hidden className={gapsOpen ? "vm-gap-toggle-icon open" : "vm-gap-toggle-icon"} />
+              {t(gapsOpen ? "schedule.map.gap.collapse" : "schedule.map.gap.expand", { n: data.gaps.length })}
+            </button>
+          </div>
+          {gapsOpen && (
+            <ul className="vm-gap-list">
+              {data.gaps.map((gap) => {
+                const interval = gapExample(gap, t);
+                return (
+                  <li key={`${gap.weekday}-${gap.from}-${gap.to}`}>
+                    <button
+                      type="button"
+                      className="vm-gap-item"
+                      aria-label={t("schedule.map.gap.jump", { interval })}
+                      onClick={() => onPick({ weekday: gap.weekday, minute: gap.from * 30 })}
+                    >
+                      <span>{interval}</span>
+                      <span className="vm-gap-duration">
+                        {t("schedule.map.gap.duration", { n: gapHours(gap) })}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
       )}
 
       {at && data ? (

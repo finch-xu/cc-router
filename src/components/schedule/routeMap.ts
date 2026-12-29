@@ -7,7 +7,7 @@
 // 只在所选时刻 = 现在 (isNow) 时生效, 一周缺口也不看它们。
 import { isAnthropicPassthrough } from "@/lib/authTypes";
 import { assignModelColors, type ModelColor } from "@/lib/modelColor";
-import { HALF_HOURS, clockAt, crossesMidnight, winningRule, type WallClock } from "@/lib/slotSchedule";
+import { HALF_HOURS, clockAt, crossesMidnight, runs, winningRule, type WallClock } from "@/lib/slotSchedule";
 import { jevModelOf, vmNameToSlot } from "@/lib/virtualModels";
 import type { FourSlot, SubscriptionDto, VirtualModelDto } from "@/types";
 
@@ -42,13 +42,24 @@ export interface RouteGroup {
   rows: RouteRow[];
 }
 
+export interface RouteGap {
+  /** ISO weekday, 1 = Monday through 7 = Sunday. */
+  weekday: number;
+  /** Start half-hour index within the weekday, inclusive. */
+  from: number;
+  /** End half-hour index within the weekday, exclusive. */
+  to: number;
+}
+
 export interface RouteMapData {
   groups: RouteGroup[];
   summary: { kind: "first" | "rr" | "sticky" | "none"; sub?: string; model?: string; n?: number };
   /** 一周里没有任何可用订阅的小时数 (只看时段与稳定状态); fallback / jev 恒为 0 */
   gapHours: number;
   /** 第一段缺口, 截到当天结束。weekday 为 ISO 1..7, from / to 为当天半小时下标 (to 不含) */
-  firstGap: { weekday: number; from: number; to: number } | null;
+  firstGap: RouteGap | null;
+  /** 一周内所有缺口, 按星期和当天时间升序排列。 */
+  gaps: RouteGap[];
 }
 
 const ALL_DAYS = [1, 2, 3, 4, 5, 6, 7];
@@ -159,6 +170,20 @@ function segmentsOf(cells: number[], index: number): { from: number; to: number 
   return out;
 }
 
+/** 把一周的空档格按天合并, 避免跨星期边界合并成一段。 */
+function weeklyGaps(empty: boolean[]): RouteGap[] {
+  const out: RouteGap[] = [];
+  for (let day = 0; day < HALF_HOURS / CELLS_PER_DAY; day++) {
+    const dayStart = day * CELLS_PER_DAY;
+    const cells = empty.slice(dayStart, dayStart + CELLS_PER_DAY);
+    for (const run of runs(cells, (value) => (value ? "empty" : "available"))) {
+      if (!run.value) continue;
+      out.push({ weekday: day + 1, from: run.start, to: run.end });
+    }
+  }
+  return out;
+}
+
 export function buildRouteMap(
   vm: VirtualModelDto,
   subsMap: Map<string, SubscriptionDto>,
@@ -226,23 +251,19 @@ export function buildRouteMap(
   // 一周缺口: 只看时段规则与稳定状态 (fallback / jev 不分时段, 没有这个概念)
   let gapHours = 0;
   let firstGap: RouteMapData["firstGap"] = null;
+  let gaps: RouteGap[] = [];
   if (slot !== null) {
     const empty: boolean[] = [];
     for (let i = 0; i < HALF_HOURS; i++) {
       const t = clockAt(i);
       empty.push(!specs.some((s) => stablyAvailable(s.sub) && s.usable[s.activeAt(t)]));
     }
-    gapHours = empty.filter(Boolean).length / 2;
-    const i0 = empty.indexOf(true);
-    if (i0 >= 0) {
-      const dayStart = i0 - (i0 % CELLS_PER_DAY);
-      let e = i0;
-      while (e < dayStart + CELLS_PER_DAY && empty[e]) e++;
-      firstGap = { weekday: clockAt(i0).weekday, from: i0 - dayStart, to: e - dayStart };
-    }
+    gaps = weeklyGaps(empty);
+    gapHours = gaps.reduce((sum, gap) => sum + (gap.to - gap.from) / 2, 0);
+    firstGap = gaps[0] ?? null;
   }
 
-  return { groups, summary, gapHours, firstGap };
+  return { groups, summary, gapHours, firstGap, gaps };
 }
 
 /**
