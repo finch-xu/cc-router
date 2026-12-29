@@ -1,3 +1,4 @@
+import { isAnthropicPassthrough } from "@/lib/authTypes";
 import type {
   EndpointProtocol,
   RoutingMode,
@@ -57,7 +58,7 @@ export const VM_META: Record<VirtualModelName, VmMeta> = {
   },
 };
 
-/** fallback / jev 不绑四槽 (fallback 走原样透传, jev 走自己的 jev 槽) */
+/** fallback / jev 不绑四槽，分别使用兜底槽和 Jev 槽。 */
 const SLOT_BY_VM: Record<VirtualModelName, SubscriptionSlot | null> = {
   "model-fable": "fable",
   "model-opus": "opus",
@@ -79,6 +80,12 @@ export const MODE_LABEL_KEY: Record<RoutingMode, string> = {
 
 export function isJev(name: VirtualModelName): boolean {
   return name === "model-jev";
+}
+
+/** 与 pipeline.rs 一致：未设兜底槽时仅透传类可用，翻译类会被跳过。 */
+export function fallbackSlotOf(sub: Pick<SubscriptionDto, "model_slots" | "auth_type">) {
+  const model = sub.model_slots.fallback?.trim() || null;
+  return { model, skipped: model === null && !isAnthropicPassthrough(sub.auth_type) };
 }
 
 /**

@@ -31,6 +31,7 @@ import { useCloneSubscription, useSetSubscriptionEnabled, useSubscriptions } fro
 import { useProviders } from "@/hooks/useProviders";
 import { useCustomVirtualModels, useVirtualModels } from "@/hooks/useVirtualModels";
 import { useT, type TFunction } from "@/i18n";
+import { fallbackSlotOf } from "@/lib/virtualModels";
 import { fmtCompact, fmtNum, fmtRelativeTime } from "@/lib/format";
 import { providerName } from "@/lib/providerText";
 import type { OverallStatsDto, ProviderInfo, SubscriptionActivityDto, SubscriptionDto } from "@/types";
@@ -628,6 +629,7 @@ function RowDetail({ row, onClone }: { row: Row; onClone: () => void }) {
   const s = row.sub;
   const quotas = s.quota_usage.filter((q) => q.limit != null);
   const systemone = s.endpoint_protocol === "systemone";
+  const fallback = fallbackSlotOf(s);
 
   return (
     <div className="sb-more">
@@ -648,7 +650,11 @@ function RowDetail({ row, onClone }: { row: Row; onClone: () => void }) {
                     scheduled={(s.slot_schedules[k]?.length ?? 0) > 0}
                   />
                 ))}
-                <SlotLine k={t("subscriptions.more.fallback")} model={s.model_slots.fallback || null} empty={t("subscriptions.more.passthrough")} />
+                <SlotLine
+                  k={t("subscriptions.more.fallback")}
+                  model={fallback.model}
+                  empty={fallback.skipped ? t("sortableSub.fallbackSkipped") : t("subscriptions.more.passthrough")}
+                />
               </>
             )}
           </div>
@@ -761,7 +767,7 @@ function SlotLine({
   return (
     <div className="sb-slot">
       <span className="k">{k}</span>
-      <span className={"m" + (model ? "" : " empty")} title={model ?? undefined}>
+      <span className={"m" + (model ? "" : " empty")} title={model ?? empty}>
         {model ?? empty ?? "—"}
       </span>
       <span className="x">

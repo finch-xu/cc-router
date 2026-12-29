@@ -5,10 +5,9 @@
 // (与 effectiveModel 同一份求值, 不另写)。
 // 图的口径: 停用与凭证失效的订阅全周不可用; 冷却 / 限流 / 限额已满这类会自己恢复的瞬时状态
 // 只在所选时刻 = 现在 (isNow) 时生效, 一周缺口也不看它们。
-import { isAnthropicPassthrough } from "@/lib/authTypes";
 import { assignModelColors, type ModelColor } from "@/lib/modelColor";
 import { HALF_HOURS, clockAt, crossesMidnight, winningRule, type WallClock } from "@/lib/slotSchedule";
-import { jevModelOf, vmNameToSlot } from "@/lib/virtualModels";
+import { fallbackSlotOf, jevModelOf, vmNameToSlot } from "@/lib/virtualModels";
 import type { FourSlot, SubscriptionDto, VirtualModelDto } from "@/types";
 
 export type RouteRowKind = "rule" | "rest" | "all" | "restOff" | "empty" | "fixed";
@@ -131,9 +130,8 @@ function fixedSpec(sub: SubscriptionDto, jev: boolean): GroupSpec {
         : "schedule.map.jevPassthrough";
     row = { kind: "fixed", model, label: { key }, days: null };
   } else {
-    // 未配兜底槽: 透传类原样转发, 翻译类会被 dispatch 跳过 (pipeline.rs 统一守卫)
-    const model = trimmed(sub.model_slots.fallback);
-    usable = model !== null || isAnthropicPassthrough(sub.auth_type);
+    const { model, skipped } = fallbackSlotOf(sub);
+    usable = !skipped;
     const key = model
       ? "schedule.map.fallbackSlot"
       : usable
