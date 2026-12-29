@@ -522,7 +522,7 @@
   "stats.tk.byVm": "虛擬模型",
   "stats.tk.bySub": "訂閱",
   "stats.tk.byClient": "用戶端",
-  "stats.tk.clientNote": "按用戶端只計輸入 + 輸出，來自請求紀錄，範圍受紀錄保留期限制。",
+  "stats.tk.clientNote": "按用戶端合計輸入、輸出、快取讀取和快取寫入，來自請求紀錄，範圍受紀錄保留期限制。",
   "stats.purpose.title": "請求用途",
   "stats.purpose.sub": "點一列查看這些請求",
   "stats.purpose.guessed": "推斷",

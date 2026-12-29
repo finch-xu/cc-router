@@ -673,7 +673,7 @@ pub struct ClientMixDto {
     /// `requests.client_tool`; None = 未识别
     pub client_tool: Option<String>,
     pub requests: i64,
-    /// input + output (不含缓存两项, 同热力图口径)
+    /// input + output + cache read + cache creation, 同统计页 Token 四项总量。
     pub tokens: i64,
 }
 
@@ -713,7 +713,8 @@ pub(crate) async fn query_request_mix(
 
     let clients = sqlx::query(
         "SELECT client_tool AS c, COUNT(*) AS n,
-                COALESCE(SUM(upstream_input_tokens), 0) + COALESCE(SUM(upstream_output_tokens), 0) AS t
+                COALESCE(SUM(upstream_input_tokens), 0) + COALESCE(SUM(upstream_output_tokens), 0)
+                + COALESCE(SUM(upstream_cache_read), 0) + COALESCE(SUM(upstream_cache_creation), 0) AS t
          FROM requests WHERE timestamp >= ?
          GROUP BY client_tool ORDER BY t DESC, n DESC",
     )
@@ -847,6 +848,32 @@ mod tests {
         assert!(mix.purposes.iter().any(|p| p.kind.is_none() && p.count == 1), "迁移前的行 = 无用途");
         assert_eq!(mix.clients[0], ClientMixDto { client_tool: Some("codex".into()), requests: 1, tokens: 100 });
         assert_eq!(mix.latency_buckets, vec![1, 0, 1, 0, 0, 1], "失败请求不进耗时分布");
+    }
+
+    #[tokio::test]
+    async fn request_mix_client_tokens_include_both_cache_fields() {
+        let pool = fresh_pool().await;
+        let now = now_ms();
+        for (id, ts, client, tokens, read, write) in [
+            ("cached", now, Some("claude_code"), (100, 20), Some(900_i64), Some(200_i64)),
+            ("plain", now, Some("codex"), (200, 30), None, None),
+            ("cache_only", now, None, (0, 0), Some(300), Some(50)),
+            ("unknown_plain", now, None, (5, 5), None, None),
+            ("old", 1_000, Some("codex"), (0, 0), Some(10_000), Some(5_000)),
+        ] {
+            insert_req(&pool, id, ts, "s", "success", None, tokens, None, client).await;
+            sqlx::query("UPDATE requests SET upstream_cache_read = ?, upstream_cache_creation = ? WHERE id = ?")
+                .bind(read).bind(write).bind(id).execute(&pool).await.unwrap();
+        }
+
+        let mix = query_request_mix(&pool, now - 60_000).await.unwrap();
+        assert_eq!(mix.clients, vec![
+            ClientMixDto { client_tool: Some("claude_code".into()), requests: 1, tokens: 1_220 },
+            ClientMixDto { client_tool: None, requests: 2, tokens: 360 },
+            ClientMixDto { client_tool: Some("codex".into()), requests: 1, tokens: 230 },
+        ]);
+        assert_eq!(mix.clients.iter().map(|c| c.tokens).sum::<i64>(), 1_810);
+        assert_eq!(mix.covered_requests, 4);
     }
 
     #[tokio::test]

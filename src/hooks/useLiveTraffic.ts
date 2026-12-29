@@ -11,7 +11,7 @@
  */
 import { useEffect, useSyncExternalStore } from "react";
 import { api } from "@/api/tauri";
-import { runtime } from "@/runtime";
+import { EVENT_STREAM_OPENED_EVENT, runtime } from "@/runtime";
 import type { LiveRequest, PurposeKind, RouteAttemptStartedEvent } from "@/types";
 
 export interface InflightAttempt {
@@ -36,6 +36,8 @@ const FAILOVER_WINDOW_MS = 3000;
 
 const records: LiveRequest[] = [];
 const ids = new Set<string>();
+// 回填可能先于对应的实时完成事件到达, 两者分别去重。
+const completedIds = new Set<string>();
 const inflight = new Map<number, InflightAttempt>();
 const lastFailure = new Map<string, number>();
 const subscribers = new Set<() => void>();
@@ -44,6 +46,9 @@ let version = 0;
 let seq = 0;
 let installed = false;
 let loaded = false;
+let refreshing = false;
+let refreshPending = false;
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
 function notify() {
   version += 1;
@@ -54,6 +59,7 @@ function prune(now: number) {
   let drop = 0;
   while (drop < records.length && records[drop].timestamp < now - KEEP_MS) {
     ids.delete(records[drop].id);
+    completedIds.delete(records[drop].id);
     drop += 1;
   }
   if (drop) records.splice(0, drop);
@@ -88,6 +94,8 @@ function onStarted(p: RouteAttemptStartedEvent) {
 }
 
 function onDone(r: LiveRequest) {
+  if (completedIds.has(r.id)) return;
+  completedIds.add(r.id);
   let match: InflightAttempt | undefined;
   for (const a of inflight.values()) {
     if (a.vm === r.virtual_model && a.sub === r.subscription_id) {
@@ -97,30 +105,64 @@ function onDone(r: LiveRequest) {
   }
   if (match) inflight.delete(match.key);
   if (r.status !== "success") lastFailure.set(r.virtual_model, Date.now());
-  if (!insert(r)) return;
+  insert(r);
   prune(Date.now());
   flowListeners.forEach((fn) => fn({ type: "done", record: r, attempt: match }));
   notify();
 }
 
-async function install() {
-  if (installed) return;
-  installed = true;
-  try {
-    await runtime.listen<RouteAttemptStartedEvent>("route_attempt_started", (e) => onStarted(e.payload));
-    await runtime.listen<LiveRequest>("live_request", (e) => onDone(e.payload));
-  } catch {
-    installed = false;
+async function refresh(retry = false) {
+  if (retryTimer !== null) {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+  }
+  if (refreshing) {
+    refreshPending = true;
     return;
   }
+  refreshing = true;
+  let failed = false;
   try {
     const rows = await api.getLiveRequests(Date.now() - KEEP_MS);
     rows.forEach(insert);
+    prune(Date.now());
   } catch {
-    // 回填失败只影响首屏图表, 实时事件照常
+    // 保留已有数据与实时监听, 短暂失败后再补一次。
+    failed = true;
   }
   loaded = true;
+  refreshing = false;
   notify();
+
+  if (refreshPending) {
+    refreshPending = false;
+    void refresh();
+  } else if (failed && !retry) {
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      void refresh(true);
+    }, 1000);
+  }
+}
+
+function onEventStreamOpened() {
+  void refresh();
+}
+
+async function install() {
+  if (installed) return;
+  installed = true;
+  const unlisteners: (() => void)[] = [];
+  try {
+    unlisteners.push(await runtime.listen<RouteAttemptStartedEvent>("route_attempt_started", (e) => onStarted(e.payload)));
+    unlisteners.push(await runtime.listen<LiveRequest>("live_request", (e) => onDone(e.payload)));
+  } catch {
+    unlisteners.forEach((unlisten) => unlisten());
+    installed = false;
+    return;
+  }
+  if (runtime.kind === "web") window.addEventListener(EVENT_STREAM_OPENED_EVENT, onEventStreamOpened);
+  await refresh();
   // 过期在途项 / 一小时外的记录要在没有新事件时也能被清掉
   setInterval(() => {
     const before = inflight.size + records.length;

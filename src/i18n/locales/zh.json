@@ -522,7 +522,7 @@
   "stats.tk.byVm": "虚拟模型",
   "stats.tk.bySub": "订阅",
   "stats.tk.byClient": "客户端",
-  "stats.tk.clientNote": "按客户端只计输入 + 输出，来自请求日志，范围受日志保留期限制。",
+  "stats.tk.clientNote": "按客户端合计输入、输出、缓存读和缓存写，来自请求日志，范围受日志保留期限制。",
   "stats.purpose.title": "请求用途",
   "stats.purpose.sub": "点一行看这些请求",
   "stats.purpose.guessed": "推断",

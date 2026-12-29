@@ -9,7 +9,7 @@ import { PurposeChips, RequestRow } from "@/components/requests/RequestRow";
 import { useLiveSessions } from "@/components/live/useLiveSessions";
 import { useSubscriptions } from "@/hooks/useSubscriptions";
 import { useT } from "@/i18n";
-import { isOk, matchFilter, type FeedFilter } from "@/lib/liveStats";
+import { matchFilter, retryTargets, type FeedFilter } from "@/lib/liveStats";
 import type { LiveRequest } from "@/types";
 
 const MAX_ROWS = 12;
@@ -56,17 +56,11 @@ export function LiveEventFeed({ rows }: Props) {
     return out;
   }, [rows, filter, session]);
 
-  /** 失败的 attempt 之后, 同一虚拟模型上重试次数 +1 的那条就是「改走」的下家 */
+  const nextAttempts = useMemo(() => retryTargets(rows), [rows]);
+
   const nextSub = (r: LiveRequest): string | undefined => {
-    if (isOk(r)) return undefined;
-    const i = rows.indexOf(r);
-    for (let j = i + 1; j < rows.length && rows[j].timestamp - r.timestamp < 120_000; j += 1) {
-      const n = rows[j];
-      if (n.virtual_model === r.virtual_model && n.retry_count === r.retry_count + 1 && n.client_tool === r.client_tool) {
-        return subsById.get(n.subscription_id)?.display_name ?? n.provider_id;
-      }
-    }
-    return undefined;
+    const next = nextAttempts.get(r.id);
+    return next ? subsById.get(next.subscription_id)?.display_name ?? next.provider_id : undefined;
   };
 
   // 第一批出现的行 (含首屏回填) 不算新; 之后才播入场动画。只记最近的 id, 不无限增长

@@ -24,3 +24,6 @@ export interface Runtime {
 
 /** 会话失效 (401) 时由 web runtime 派发的全局 DOM 事件名, WebAuthGate 监听 */
 export const AUTH_REQUIRED_EVENT = "ccr:auth-required";
+
+/** 网页 SSE 每次连接成功时发布, 供实时数据层补回断线期间的记录。 */
+export const EVENT_STREAM_OPENED_EVENT = "ccr:event-stream-opened";
