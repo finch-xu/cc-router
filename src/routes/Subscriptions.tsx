@@ -29,10 +29,13 @@ import {
 import { useOverallStats, useSubscriptionActivity } from "@/hooks/useStatistics";
 import { useCloneSubscription, useSetSubscriptionEnabled, useSubscriptions } from "@/hooks/useSubscriptions";
 import { useProviders } from "@/hooks/useProviders";
+import { useHostClock } from "@/hooks/useHostClock";
 import { useCustomVirtualModels, useVirtualModels } from "@/hooks/useVirtualModels";
 import { useT, type TFunction } from "@/i18n";
 import { fmtCompact, fmtNum, fmtRelativeTime } from "@/lib/format";
+import { MODEL_SLOT_KEYS } from "@/lib/modelSlots";
 import { providerName } from "@/lib/providerText";
+import { slotNow } from "@/lib/slotNow";
 import type { OverallStatsDto, ProviderInfo, SubscriptionActivityDto, SubscriptionDto } from "@/types";
 
 const REGION_LABEL_KEYS: Record<string, string> = {
@@ -621,10 +624,9 @@ function SubscriptionRow({
   );
 }
 
-const SLOTS = ["fable", "opus", "sonnet", "haiku"] as const;
-
 function RowDetail({ row, onClone }: { row: Row; onClone: () => void }) {
   const { t } = useT();
+  const clock = useHostClock();
   const s = row.sub;
   const quotas = s.quota_usage.filter((q) => q.limit != null);
   const systemone = s.endpoint_protocol === "systemone";
@@ -639,14 +641,8 @@ function RowDetail({ row, onClone }: { row: Row; onClone: () => void }) {
               <SlotLine k="jev" model={s.model_slots.jev || null} empty={t("subscriptions.more.passthrough")} />
             ) : (
               <>
-                {SLOTS.map((k) => (
-                  <SlotLine
-                    key={k}
-                    k={k}
-                    model={s.slot_models_now[k] ?? (s.model_slots[k] || null)}
-                    effort={s.slot_efforts[k]}
-                    scheduled={(s.slot_schedules[k]?.length ?? 0) > 0}
-                  />
+                {MODEL_SLOT_KEYS.map((k) => (
+                  <SlotLine key={k} k={k} {...slotNow(s, k, clock)} />
                 ))}
                 <SlotLine k={t("subscriptions.more.fallback")} model={s.model_slots.fallback || null} empty={t("subscriptions.more.passthrough")} />
               </>

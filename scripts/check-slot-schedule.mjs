@@ -173,6 +173,25 @@ check("slotNow 分时段", same(slotNow(qSub, "opus", mon10), { model: "deepseek
 check("slotNow 不会被调用", same(slotNow(SUB("e", {}), "haiku", mon10), { model: null, scheduled: false, neverCalled: true }));
 check("slotNow 全天默认", same(slotNow(SUB("d", { sonnet: " m " }), "sonnet", mon10), { model: "m", scheduled: false, neverCalled: false }));
 check("slotNow 时钟未到时用后端求值", slotNow(qSub, "opus", null).model === "from-backend");
+{
+  const night = { ...R([5], "18:00", "08:00", "night"), effort: "max" };
+  const morning = R([6], "08:00", "12:00", "morning");
+  const sub = SUB("timed", { opus: "day" }, { opus: [night, morning] }, { slot_efforts: { opus: "low" } });
+  const at = (weekday, minute) => slotNow(sub, "opus", { weekday, minute });
+  check("时段起点使用规则强度", at(5, 18 * 60).effort === "max");
+  const overnight = at(6, 7 * 60 + 30);
+  check("跨夜时模型与强度来自同一条规则", overnight.model === "night" && overnight.effort === "max");
+  const next = at(6, 8 * 60);
+  check("结束边界切到未设强度的规则，跟随槽位", next.model === "morning" && next.effort === "low");
+  check("时段外使用默认强度", at(6, 12 * 60).effort === "low");
+  check("时钟未到时不把默认强度标成生效值", slotNow(sub, "opus", null).effort === undefined);
+  const shared = SUB("same", { opus: "night" }, { opus: [night] }, { slot_efforts: { opus: "low" } });
+  check("相同模型按时段区分强度", slotNow(shared, "opus", sat7).effort === "max"
+    && slotNow(shared, "opus", mon10).effort === "low");
+  const inherit = SUB("inherit", {}, { opus: [{ ...night, effort: "  " }] }, { slot_efforts: { opus: "high" } });
+  check("空白强度跟随槽位", slotNow(inherit, "opus", sat7).effort === "high");
+  check("无强度覆盖时不必等待时钟", slotNow(inherit, "opus", null).effort === "high");
+}
 const VM = (ids, mode = "sequential", name = "model-opus") => ({ name, mode, subscription_ids: ids });
 
 // ---- 2c. 订阅编辑页: ?slot= 初始标签与「列表外」提示 ----

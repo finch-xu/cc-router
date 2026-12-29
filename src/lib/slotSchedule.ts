@@ -70,16 +70,20 @@ export function winningRule(rules: ScheduleRule[], at: WallClock): number | null
   return null;
 }
 
-/**
- * 此刻应使用的模型: 胜出规则 (`winningRule`) 的模型, 否则槽位默认值。结果已 trim, 空白为 null。
- */
+/** 模型与规则强度必须来自同一条规则。未指定强度时由调用方继承槽位设置。 */
+export function effectiveChoice(def: string, rules: ScheduleRule[], at: WallClock) {
+  const i = winningRule(rules, at);
+  const rule = i === null ? undefined : rules[i];
+  return { model: pick(rule?.model ?? def), effort: rule?.effort?.trim() || undefined };
+}
+
+/** 此刻应使用的模型，空白为 null。 */
 export function effectiveModel(
   def: string,
   rules: ScheduleRule[],
   at: WallClock,
 ): string | null {
-  const i = winningRule(rules, at);
-  return i !== null ? pick(rules[i].model) : pick(def);
+  return effectiveChoice(def, rules, at).model;
 }
 
 /** 当天分钟数 → `HH:MM` (1440 → `24:00`)。 */
