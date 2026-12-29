@@ -436,6 +436,9 @@ impl SubscriptionState {
 pub struct SubscriptionRuntime {
     pub row: SubscriptionRow,
     pub state: SubscriptionState,
+    /// In-memory health/configuration generation. A background probe may only
+    /// recover the generation it observed; wall-clock timestamps can repeat.
+    pub health_revision: u64,
     pub state_entered_at: DateTime<Utc>,
     pub cooldown_until: Option<DateTime<Utc>>,
     pub consecutive_errors: u32,
@@ -528,6 +531,7 @@ impl SubscriptionRuntime {
         Self {
             row,
             state,
+            health_revision: 0,
             state_entered_at: Utc::now(),
             cooldown_until: None,
             consecutive_errors: 0,

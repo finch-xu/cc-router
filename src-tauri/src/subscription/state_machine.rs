@@ -38,6 +38,8 @@ pub enum Event {
     /// 用户手动测试连接通过 → 任意状态(含 AuthFailed)直接复活到 Healthy。
     /// 与 `UserUpdateKey` 区别: 不要求 key 改动, 是通用复活入口。
     UserManualReset,
+    /// Background probe success, valid only for the health/configuration it tested.
+    RecheckSucceeded { expected_revision: u64 },
     /// 上游 HTTP 200 但 SSE 流首事件是 `event: error` (智谱 1302/1308 这类业务限流).
     /// `is_quota_exhausted=true` → QuotaExhausted (长冷却); false → RateLimited (短冷却).
     UpstreamSseError { is_quota_exhausted: bool },
@@ -191,6 +193,7 @@ fn describe_event(e: &Event) -> &'static str {
         Event::UserDisable => "user_disable",
         Event::UserUpdateKey => "user_update_key",
         Event::UserManualReset => "user_manual_reset",
+        Event::RecheckSucceeded { .. } => "recheck_succeeded",
         Event::UpstreamSseError { .. } => "upstream_sse_error",
     }
 }
@@ -203,6 +206,21 @@ fn transition(
     let prev_state = rt.state;
     let id = rt.row.id;
     let mut last_error_update: Option<String> = None;
+
+    // apply holds the runtime write lock for both this check and the reset below.
+    let event = match event {
+        Event::RecheckSucceeded { expected_revision }
+            if *expected_revision == rt.health_revision
+                && rt.row.enabled
+                && matches!(
+                    rt.state,
+                    SubscriptionState::RateLimited
+                        | SubscriptionState::QuotaExhausted
+                        | SubscriptionState::TransientError
+                        | SubscriptionState::AuthFailed
+                ) => &Event::UserManualReset,
+        _ => event,
+    };
 
     let new_state = match (rt.state, event) {
         // healthy ==================================
@@ -299,6 +317,19 @@ fn transition(
         // 其余情况保持状态
         _ => rt.state,
     };
+
+    // A new failure invalidates older probes even when it does not change the
+    // state or extend an existing cooldown. Cache and usage updates do not.
+    if new_state != prev_state
+        || matches!(
+            event,
+            Event::HttpStatus(401 | 403 | 429 | 500..=599)
+                | Event::NetworkError
+                | Event::UpstreamSseError { .. }
+        )
+    {
+        rt.health_revision = rt.health_revision.wrapping_add(1);
+    }
 
     let mut schedule_cooldown = None;
     if new_state != prev_state {
@@ -668,5 +699,180 @@ mod tests {
         let (t, _, _) = transition(&mut rt, &Event::CooldownExpired { expected_until });
         assert!(t.state_changed);
         assert_eq!(rt.state, SubscriptionState::Healthy);
+    }
+
+    #[test]
+    fn stale_recheck_success_does_not_end_a_new_cooldown() {
+        let mut rt = runtime();
+        transition(&mut rt, &Event::HttpStatus(429));
+        // Use fixed round timestamps so this regression never depends on clock resolution.
+        rt.state_entered_at = "2026-01-01T00:00:00Z".parse().unwrap();
+        let probed_state = rt.state;
+        let probed_entered_at = rt.state_entered_at;
+        let expected_revision = rt.health_revision;
+
+        transition(&mut rt, &Event::UserManualReset);
+        transition(&mut rt, &Event::HttpStatus(429));
+        // A coarse or adjusted wall clock may give the new round the same timestamp.
+        rt.state_entered_at = probed_entered_at;
+        let new_until = rt.cooldown_until;
+        let new_error = rt.last_error_message.clone();
+        assert_eq!(rt.state, probed_state);
+        assert_eq!(rt.state_entered_at, probed_entered_at);
+        assert_ne!(rt.health_revision, expected_revision);
+
+        let (recovered, _, _) = transition(
+            &mut rt,
+            &Event::RecheckSucceeded { expected_revision },
+        );
+        assert!(!recovered.state_changed);
+        assert_eq!(rt.state, SubscriptionState::RateLimited);
+        assert_eq!(rt.cooldown_until, new_until);
+        assert_eq!(rt.last_error_message, new_error);
+    }
+
+    #[test]
+    fn stale_recheck_success_does_not_clear_auth_failure_after_key_update() {
+        let mut rt = runtime();
+        transition(&mut rt, &Event::HttpStatus(401));
+        // The background probe is already using a cloned row with the old key.
+        let old_key = rt.row.api_key.clone();
+        let expected_revision = rt.health_revision;
+        rt.row.api_key = "new-key".into();
+        transition(&mut rt, &Event::UserUpdateKey);
+        transition(&mut rt, &Event::HttpStatus(401));
+        let new_error = rt.last_error_message.clone();
+        assert_ne!(rt.row.api_key, old_key);
+
+        let (recovered, _, _) = transition(
+            &mut rt,
+            &Event::RecheckSucceeded { expected_revision },
+        );
+        assert!(!recovered.state_changed);
+        assert_eq!(rt.state, SubscriptionState::AuthFailed);
+        assert!(rt.row.is_auth_failed);
+        assert_eq!(rt.last_error_message, new_error);
+    }
+
+    #[test]
+    fn recheck_success_recovers_the_unchanged_error_round() {
+        for failure in [
+            Event::HttpStatus(429),
+            Event::HttpStatus(401),
+            Event::UpstreamSseError { is_quota_exhausted: true },
+            Event::NetworkError,
+        ] {
+            let mut rt = runtime();
+            // The network error path only enters cooldown after three failures.
+            for _ in 0..3 {
+                transition(&mut rt, &failure);
+            }
+            assert_ne!(rt.state, SubscriptionState::Healthy);
+            let expected_revision = rt.health_revision;
+
+            let (recovered, _, _) = transition(
+                &mut rt,
+                &Event::RecheckSucceeded { expected_revision },
+            );
+            assert!(recovered.state_changed, "{failure:?}");
+            assert_eq!(rt.state, SubscriptionState::Healthy);
+            assert!(rt.cooldown_until.is_none());
+            assert!(rt.last_error_message.is_none());
+            assert!(!rt.row.is_auth_failed);
+            assert_eq!(rt.consecutive_errors, 0);
+            assert_eq!(rt.transient_error_level, 0);
+        }
+    }
+
+    #[test]
+    fn newer_failure_in_the_same_state_invalidates_recheck_success() {
+        let mut rt = runtime();
+        transition(&mut rt, &Event::HttpStatus(429));
+        let expected_revision = rt.health_revision;
+        let original_until = rt.cooldown_until;
+        // A parallel upstream failure need not change state or extend the cooldown.
+        let (duplicate, _, _) = transition(&mut rt, &Event::HttpStatus(429));
+        assert!(!duplicate.state_changed);
+        assert_eq!(rt.cooldown_until, original_until);
+
+        let (ignored, _, _) = transition(
+            &mut rt,
+            &Event::RecheckSucceeded { expected_revision },
+        );
+        assert!(!ignored.state_changed);
+        assert_eq!(rt.state, SubscriptionState::RateLimited);
+        assert_eq!(rt.cooldown_until, original_until);
+    }
+
+    #[test]
+    fn recheck_success_cannot_undo_a_pending_disable() {
+        let mut rt = runtime();
+        transition(&mut rt, &Event::HttpStatus(429));
+        let expected_revision = rt.health_revision;
+        // set_subscription_enabled updates the row before applying UserDisable.
+        // Even in this gap, successful background probes must not restore health.
+        rt.row.enabled = false;
+
+        let (ignored, _, _) = transition(
+            &mut rt,
+            &Event::RecheckSucceeded { expected_revision },
+        );
+        assert!(!ignored.state_changed);
+        assert_eq!(rt.state, SubscriptionState::RateLimited);
+        assert!(!rt.row.enabled);
+
+        transition(&mut rt, &Event::UserDisable);
+        let (ignored, _, _) = transition(
+            &mut rt,
+            &Event::RecheckSucceeded { expected_revision },
+        );
+        assert!(!ignored.state_changed);
+        assert_eq!(rt.state, SubscriptionState::Disabled);
+        assert!(!rt.row.enabled);
+    }
+
+    #[test]
+    fn duplicate_recheck_success_does_not_reset_new_request_errors() {
+        let mut rt = runtime();
+        transition(&mut rt, &Event::HttpStatus(429));
+        let expected_revision = rt.health_revision;
+        transition(&mut rt, &Event::RecheckSucceeded { expected_revision });
+        transition(&mut rt, &Event::HttpStatus(500));
+        assert_eq!(rt.consecutive_errors, 1);
+
+        let (ignored, _, _) = transition(
+            &mut rt,
+            &Event::RecheckSucceeded { expected_revision },
+        );
+        assert!(!ignored.state_changed);
+        assert_eq!(rt.state, SubscriptionState::Healthy);
+        assert_eq!(rt.consecutive_errors, 1);
+    }
+
+    #[test]
+    fn recheck_success_is_rejected_after_probe_settings_change() {
+        let mut rt = runtime();
+        transition(&mut rt, &Event::HttpStatus(429));
+        let expected_revision = rt.health_revision;
+        let entered_at = rt.state_entered_at;
+        let updated_at = rt.row.updated_at;
+        let until = rt.cooldown_until;
+
+        // The settings command invalidates old probes in the same critical section
+        // as the edit. It must work even if neither wall-clock timestamp advances.
+        rt.row.base_url = "https://new-upstream.example".into();
+        rt.row.api_key = "replacement-key".into();
+        rt.health_revision = rt.health_revision.wrapping_add(1);
+        assert_eq!(rt.state_entered_at, entered_at);
+        assert_eq!(rt.row.updated_at, updated_at);
+
+        let (ignored, _, _) = transition(
+            &mut rt,
+            &Event::RecheckSucceeded { expected_revision },
+        );
+        assert!(!ignored.state_changed);
+        assert_eq!(rt.state, SubscriptionState::RateLimited);
+        assert_eq!(rt.cooldown_until, until);
+        assert!(rt.last_error_message.is_some());
     }
 }

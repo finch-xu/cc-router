@@ -1,5 +1,5 @@
 //! 全局订阅巡检器:每 10 分钟扫描已加入虚拟模型且当前异常的订阅,
-//! 用最小 prompt 探测一次,通过则触发 `Event::UserManualReset` 复活订阅。
+//! 用最小 prompt 探测一次,通过且状态/配置版本未变才复活订阅。
 //!
 //! 范式参考 `observability::request_log::run_consumer`(同 `tauri::async_runtime::spawn`
 //! + `tokio::time::interval` 主循环模式)。
@@ -85,9 +85,22 @@ async fn scan_and_recheck(state: &AppState) {
     // 3. 顺序 ping (对上游温和, 也避免内存压力)
     for rt in candidates {
         // clone 出 row 全字段(含 snapshot 连接信息), 避免 ping 全程持锁
-        let row = {
+        let (row, expected_revision) = {
             let g = rt.read().await;
-            g.row.clone()
+            // Earlier candidates may have recovered or been disabled while another
+            // subscription was being probed. Snapshot the row and revision together.
+            if !g.row.enabled
+                || !matches!(
+                    g.state,
+                    SubscriptionState::RateLimited
+                        | SubscriptionState::QuotaExhausted
+                        | SubscriptionState::TransientError
+                        | SubscriptionState::AuthFailed
+                )
+            {
+                continue;
+            }
+            (g.row.clone(), g.health_revision)
         };
         let sub_id = row.id;
         let display_name = row.display_name.clone();
@@ -106,18 +119,19 @@ async fn scan_and_recheck(state: &AppState) {
                 &state.app_handle,
                 &state.event_log_tx,
                 rt.clone(),
-                state_machine::Event::UserManualReset,
+                state_machine::Event::RecheckSucceeded { expected_revision },
             )
             .await
             {
-                Ok(_) => info!(
+                Ok(transition) if transition.state_changed => info!(
                     %sub_id,
                     %display_name,
                     %model,
                     http = ?result.http_status,
                     "recheck_worker 复活订阅"
                 ),
-                Err(e) => warn!(?e, %sub_id, "recheck_worker UserManualReset 失败"),
+                Ok(_) => debug!(%sub_id, "recheck_worker: 状态或配置已变化, 忽略旧探测结果"),
+                Err(e) => warn!(?e, %sub_id, "recheck_worker RecheckSucceeded 失败"),
             }
         } else {
             debug!(
