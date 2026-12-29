@@ -1188,7 +1188,7 @@
   "routeFlow.providersTitle": "厂商订阅",
   "routeFlow.providersEmpty": "未绑定任何订阅",
   "sortableSub.passthrough": "原样透传请求的 model",
-  "sortableSub.fallbackSkipped": "未配置兜底模型,将被跳过",
+  "sortableSub.fallbackSkipped": "未配置兜底模型，将被跳过",
   "subscriptionState.healthy": "正常",
   "subscriptionState.rate_limited": "限流",
   "subscriptionState.quota_exhausted": "配额耗尽",

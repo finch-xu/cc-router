@@ -166,7 +166,7 @@
 .sb-slot { display: grid; grid-template-columns: 58px minmax(0, 1fr) auto; gap: 8px; align-items: center; font-size: 12px; }
 .sb-slot .k { font-family: var(--font-mono); font-size: 11px; color: var(--ink-3); }
 .sb-slot .m { font-family: var(--font-mono); font-size: 11.5px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sb-slot .m.empty { font-family: inherit; color: var(--ink-4); }
+.sb-slot .m.empty { font-family: inherit; color: var(--ink-4); white-space: normal; }
 .sb-slot .x { display: flex; gap: 4px; }
 .sb-slot .sb-tag { background: var(--surface); }
 .sb-qrows { display: grid; gap: 8px; }

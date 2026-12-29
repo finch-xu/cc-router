@@ -1188,7 +1188,7 @@
   "routeFlow.providersTitle": "廠商訂閱",
   "routeFlow.providersEmpty": "未綁定任何訂閱",
   "sortableSub.passthrough": "原樣透傳請求的 model",
-  "sortableSub.fallbackSkipped": "未設定備援模型,將被跳過",
+  "sortableSub.fallbackSkipped": "未設定備援模型，將被跳過",
   "subscriptionState.healthy": "正常",
   "subscriptionState.rate_limited": "限流",
   "subscriptionState.quota_exhausted": "額度用盡",
