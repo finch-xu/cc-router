@@ -60,7 +60,7 @@ const SLOTS: SlotRow[] = [
 ];
 
 /**
- * 兜底槽 (可选, fallback 虚拟模型专用): 留空 = 透传未知 model。
+ * 兜底槽 (可选, fallback 虚拟模型专用): 留空时透传类保留原模型，翻译类跳过。
  * 与四个核心槽同循环渲染保持控件一致, 但不参与必填校验、无 effort 下拉。
  */
 const FALLBACK_ROW: SlotRow = {
@@ -493,7 +493,7 @@ export function ModelSelect({
   );
   return (
     <Select
-      // 核心槽空值只是未选提示 → Radix placeholder; 兜底槽空值是合法选择 (= 透传) → sentinel 项
+      // 核心槽空值只是未选提示 → Radix placeholder; 兜底槽空值是合法选择 → sentinel 项
       value={current || (noneLabel !== undefined ? MODEL_NONE : "")}
       onValueChange={(v) => onSelect(noneLabel !== undefined && v === MODEL_NONE ? "" : v)}
       disabled={disabled}

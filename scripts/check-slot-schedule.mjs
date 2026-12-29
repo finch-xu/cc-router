@@ -327,6 +327,13 @@ check("列表外: 没有模型列表时不提示", !outsideModelList("x", []));
         && monAmMap.gaps.length === 7);
   }
 
+  const { fallbackSlotOf } = await import("../src/lib/virtualModels.ts");
+  const fallback = (auth_type, model) => fallbackSlotOf(SUB("fb", { fallback: model }, {}, { auth_type }));
+  check("兜底槽: 透传类留空仍可用", same(fallback("api_key", "  "), { model: null, skipped: false }));
+  check("兜底槽: 翻译类未配置会被跳过", same(fallback("gemini_api_key"), { model: null, skipped: true }));
+  check("兜底槽: 翻译类纯空格也会被跳过", same(fallback("kiro_oauth", "  "), { model: null, skipped: true }));
+  check("兜底槽: 翻译类配置后显示去除空白的模型", same(fallback("chatgpt_oauth", " gpt "), { model: "gpt", skipped: false }));
+
   const fbSubs = new Map([
     ["pass", SUB("pass", {}, {}, { auth_type: "api_key" })],
     ["slotted", SUB("slotted", { fallback: " fb-model " }, {}, { auth_type: "openai_responses_api_key" })],

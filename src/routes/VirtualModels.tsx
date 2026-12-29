@@ -19,13 +19,12 @@ import { buildRouteMap, pageModelColors, type RouteGap, type RouteMapData } from
 import { useHostClock } from "@/hooks/useHostClock";
 import { useSubscriptions } from "@/hooks/useSubscriptions";
 import { useCustomVirtualModels, useVirtualModels, useUpdateVirtualModel } from "@/hooks/useVirtualModels";
-import { isAnthropicPassthrough } from "@/lib/authTypes";
 import type { ModelColor } from "@/lib/modelColor";
 import { hhmm, isNowSelection, type WallClock } from "@/lib/slotSchedule";
 import { slotNow, slotNowText } from "@/lib/slotNow";
 import { customProviderLabel } from "@/lib/providerLabels";
 import { providerName as localProviderName } from "@/lib/providerText";
-import { VM_META, VM_ORDER, isJev, jevModelOf, vmAccepts, vmNameToSlot } from "@/lib/virtualModels";
+import { VM_META, VM_ORDER, fallbackSlotOf, isJev, jevModelOf, vmAccepts, vmNameToSlot } from "@/lib/virtualModels";
 import { useT, type TFunction } from "@/i18n";
 import type {
   RoutingMode,
@@ -319,7 +318,6 @@ function VirtualModelCard({
         allSubs={allSubs}
         vmName={vm.name}
         slot={slot}
-        isFallback={isFallback}
         onConfirm={(ids) => {
           addSubs(ids);
           setPickerOpen(false);
@@ -369,7 +367,6 @@ function AddSubscriptionDialog({
   allSubs,
   vmName,
   slot,
-  isFallback,
   onConfirm,
 }: {
   open: boolean;
@@ -377,10 +374,8 @@ function AddSubscriptionDialog({
   existingIds: string[];
   allSubs: SubscriptionDto[];
   vmName: VirtualModelName;
-  /** null = fallback 卡片, 订阅走兜底槽或原样透传 */
+  /** fallback 和 Jev 均不使用四槽。 */
   slot: SubscriptionSlot | null;
-  /** fallback 卡片打开时 true: 对「翻译类且未配兜底槽」的候选显示提示 (不禁选) */
-  isFallback: boolean;
   onConfirm: (ids: string[]) => void;
 }) {
   const { t, locale } = useT();
@@ -394,16 +389,20 @@ function AddSubscriptionDialog({
   const providerName = (sub: SubscriptionDto) =>
     customProviderLabel(sub.provider_id, t) ?? localProviderName(sub, locale);
   // 与路由图同一套规则: 加进来之后这条订阅在本卡片里此刻实际会用的模型
-  const modelFor = (sub: SubscriptionDto) => {
-    if (isJev(vmName)) return jevModelOf(sub) ?? t("sortableSub.passthrough");
-    if (slot !== null) return slotNowText(slotNow(sub, slot, clock), t);
-    return sub.model_slots.fallback?.trim() || t("sortableSub.passthrough");
+  const previewFor = (sub: SubscriptionDto) => {
+    if (isJev(vmName)) return { text: jevModelOf(sub) ?? t("sortableSub.passthrough"), needFallback: false };
+    if (slot !== null) return { text: slotNowText(slotNow(sub, slot, clock), t), needFallback: false };
+    const { model, skipped } = fallbackSlotOf(sub);
+    return {
+      text: model ?? (skipped ? t("sortableSub.fallbackSkipped") : t("sortableSub.passthrough")),
+      needFallback: skipped,
+    };
   };
 
   const q = query.trim().toLowerCase();
   const visible = q
     ? candidates.filter((sub) =>
-        [sub.display_name, providerName(sub), hostOf(sub.base_url), modelFor(sub), sub.oauth_account?.email ?? ""]
+        [sub.display_name, providerName(sub), hostOf(sub.base_url), previewFor(sub).text, sub.oauth_account?.email ?? ""]
           .join(" ")
           .toLowerCase()
           .includes(q),
@@ -457,8 +456,7 @@ function AddSubscriptionDialog({
               {visible.map((sub) => {
                 const on = selected.has(sub.id);
                 const host = hostOf(sub.base_url);
-                const needFallback =
-                  isFallback && !sub.model_slots.fallback?.trim() && !isAnthropicPassthrough(sub.auth_type);
+                const { text, needFallback } = previewFor(sub);
                 return (
                   <label key={sub.id} className={on ? "pick-row on" : "pick-row"}>
                     <input
@@ -487,8 +485,8 @@ function AddSubscriptionDialog({
                     </span>
                     <span className="pick-side">
                       <span className="pick-label">{t("virtualModels.dialog.slotModel")}</span>
-                      <span className="pick-model mono" title={modelFor(sub)}>
-                        {modelFor(sub)}
+                      <span className="pick-model mono" title={text}>
+                        {text}
                       </span>
                       <span className="pick-used">
                         {sub.referenced_by.length > 0 ? (
