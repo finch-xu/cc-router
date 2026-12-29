@@ -18,7 +18,8 @@
     "check:ui-zoom": "node scripts/check-ui-zoom.mjs",
     "check:live-kpis": "node scripts/check-live-kpis.mjs",
     "check:plugins": "node scripts/check-plugins.mjs",
-    "check:monitor-js": "node --test \"src-tauri/src/session_monitor/js/*.test.mjs\""
+    "check:monitor-js": "node --test \"src-tauri/src/session_monitor/js/*.test.mjs\"",
+    "check:live-routing": "node scripts/check-live-routing.mjs"
   },
   "dependencies": {
     "@codemirror/lang-json": "^6.0.2",

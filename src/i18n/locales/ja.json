@@ -522,7 +522,7 @@
   "stats.tk.byVm": "仮想モデル",
   "stats.tk.bySub": "サブスクリプション",
   "stats.tk.byClient": "クライアント",
-  "stats.tk.clientNote": "クライアント別は入力 + 出力のみで、リクエストログから集計するため保存期間の影響を受けます。",
+  "stats.tk.clientNote": "クライアント別は入力・出力・キャッシュ読み取り・キャッシュ書き込みの合計です。リクエストログから集計するため保存期間の影響を受けます。",
   "stats.purpose.title": "リクエストの用途",
   "stats.purpose.sub": "行をクリックで該当リクエストへ",
   "stats.purpose.guessed": "推定",

@@ -522,7 +522,7 @@
   "stats.tk.byVm": "Virtual model",
   "stats.tk.bySub": "Subscription",
   "stats.tk.byClient": "Client",
-  "stats.tk.clientNote": "Client totals count input + output only and come from the request log, so they're limited by log retention.",
+  "stats.tk.clientNote": "Client totals include input, output, cache reads, and cache writes. They come from the request log and are limited by log retention.",
   "stats.purpose.title": "What requests were for",
   "stats.purpose.sub": "Click a row to see the requests",
   "stats.purpose.guessed": "inferred",

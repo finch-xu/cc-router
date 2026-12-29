@@ -12,6 +12,21 @@ export const totalTokens = (r: LiveRequest) =>
 
 export const isOk = (r: LiveRequest) => r.status === "success";
 
+/** 同一次入站请求的下一次尝试; 老记录没有 trace_id 时不推断。 */
+export function retryTargets(rows: readonly LiveRequest[]): Map<string, LiveRequest> {
+  const attempts = new Map<string, LiveRequest>();
+  for (const r of rows) {
+    if (r.trace_id) attempts.set(`${r.trace_id}:${r.retry_count}`, r);
+  }
+  const targets = new Map<string, LiveRequest>();
+  for (const r of rows) {
+    if (isOk(r) || !r.trace_id) continue;
+    const next = attempts.get(`${r.trace_id}:${r.retry_count + 1}`);
+    if (next) targets.set(r.id, next);
+  }
+  return targets;
+}
+
 export function inWindow(records: readonly LiveRequest[], now: number, windowMs: number): LiveRequest[] {
   const from = now - windowMs;
   // records 按时间升序: 从尾部往前找起点

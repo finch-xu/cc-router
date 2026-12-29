@@ -1,4 +1,4 @@
-import { AUTH_REQUIRED_EVENT, type Runtime } from "./types";
+import { AUTH_REQUIRED_EVENT, EVENT_STREAM_OPENED_EVENT, type Runtime } from "./types";
 
 const API_PREFIX = "/ui/api";
 
@@ -24,6 +24,9 @@ const handlers = new Map<string, Set<Handler>>();
 function ensureSource(): EventSource {
   if (source && source.readyState !== EventSource.CLOSED) return source;
   source = new EventSource(`${API_PREFIX}/events`);
+  source.addEventListener("open", () => {
+    window.dispatchEvent(new Event(EVENT_STREAM_OPENED_EVENT));
+  });
   for (const name of handlers.keys()) attach(source, name);
   return source;
 }
