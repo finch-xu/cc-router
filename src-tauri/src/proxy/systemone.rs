@@ -382,7 +382,7 @@ impl AttemptSink for LiveSink<'_> {
                 }
             }
             info!(sub_id = %c.sub_id, display_name = %c.display_name, real_model = %c.outbound.real_model, url = %c.outbound.url, "forwarding systemone request");
-            emit_attempt_started(self.state, c.sub_id, VirtualModelName::Jev, self.ctx);
+            emit_attempt_started(self.state, c.sub_id, VirtualModelName::Jev, None, self.ctx);
             let api_key = c.rt.read().await.row.api_key.clone();
             self.attempt_id = Uuid::new_v4();
             let dump = self.dump_raw.as_ref().map(|raw| {
@@ -425,7 +425,7 @@ impl AttemptSink for LiveSink<'_> {
             };
             let r = normalize_response(c.outbound.wire, r);
             let ok = matches!(&r, AttemptResult::Http { status, .. } if status.is_success());
-            emit_attempt_finished(self.state, c.sub_id, VirtualModelName::Jev, ok);
+            emit_attempt_finished(self.state, c.sub_id, VirtualModelName::Jev, None, ok);
             r
         })
     }

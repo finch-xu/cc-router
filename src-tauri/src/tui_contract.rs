@@ -583,12 +583,12 @@ fn route_attempt_payloads_match() {
 
     let id = uuid::Uuid::nil();
 
-    let started = route_attempt_payload(id, VirtualModelName::Sonnet, None);
+    let started = route_attempt_payload(id, VirtualModelName::Sonnet, None, None);
     let mut started_keys: Vec<&str> = started.as_object().unwrap().keys().map(String::as_str).collect();
     started_keys.sort_unstable();
     assert_eq!(started_keys, vec!["subscription_id", "virtual_model"], "started payload 不该带 success 键");
 
-    let finished = route_attempt_payload(id, VirtualModelName::Sonnet, Some(true));
+    let finished = route_attempt_payload(id, VirtualModelName::Sonnet, None, Some(true));
     let mut finished_keys: Vec<&str> = finished.as_object().unwrap().keys().map(String::as_str).collect();
     finished_keys.sort_unstable();
     assert_eq!(finished_keys, vec!["subscription_id", "success", "virtual_model"]);
@@ -596,14 +596,50 @@ fn route_attempt_payloads_match() {
     let started_view: dto::RouteAttempt = through_json(&started);
     assert_eq!(started_view.virtual_model, "model-sonnet");
     assert_eq!(started_view.success, None);
+    assert_eq!(started_view.upstream_model, None);
 
     let finished_view: dto::RouteAttempt = through_json(&finished);
     assert_eq!(finished_view.virtual_model, "model-sonnet");
     assert_eq!(finished_view.success, Some(true));
+    assert_eq!(finished_view.upstream_model, None);
 
     let custom = VirtualModelName::custom("model-hy4").unwrap();
-    let custom_view: dto::RouteAttempt = through_json(&route_attempt_payload(id, custom, Some(true)));
+    let custom_view: dto::RouteAttempt = through_json(&route_attempt_payload(id, custom, None, Some(true)));
     assert_eq!(custom_view.virtual_model, "model-hy4");
+}
+
+/// 重复订阅的两个绑定在 started / success / error 事件中保留各自的配置模型。
+#[test]
+fn route_attempt_payloads_distinguish_repeated_bindings() {
+    use crate::proxy::pipeline::route_attempt_payload;
+    use crate::virtual_model::model::VirtualModelName;
+
+    let id = uuid::Uuid::nil();
+    let vm = VirtualModelName::custom("model-hy4").unwrap();
+    for success in [None, Some(true), Some(false)] {
+        let first = route_attempt_payload(id, vm.clone(), Some("deepseek-v4.1-flash"), success);
+        let second = route_attempt_payload(id, vm.clone(), Some("glm-5.3-flash"), success);
+        assert_eq!(first["subscription_id"], second["subscription_id"]);
+        assert_eq!(first["virtual_model"], second["virtual_model"]);
+        assert_ne!(first["upstream_model"], second["upstream_model"]);
+        assert_eq!(first.get("success").is_some(), success.is_some());
+        for (payload, expected) in [(&first, "deepseek-v4.1-flash"), (&second, "glm-5.3-flash")] {
+            let view: dto::RouteAttempt = through_json(payload);
+            assert_eq!(view.subscription_id, id.to_string());
+            assert_eq!(view.virtual_model, "model-hy4");
+            assert_eq!(view.upstream_model.as_deref(), Some(expected));
+            assert_eq!(view.success, success);
+        }
+    }
+
+    let null_model: dto::RouteAttempt = through_json(&serde_json::json!({
+        "subscription_id": id.to_string(),
+        "virtual_model": vm.as_str(),
+        "upstream_model": null,
+        "success": false,
+    }));
+    assert_eq!(null_model.upstream_model, None);
+    assert_eq!(null_model.success, Some(false));
 }
 
 /// `RequestLogDto` 全部字段为 `Some` 时, `dto::RequestLog` 逐字段接住。

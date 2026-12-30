@@ -368,6 +368,8 @@ pub struct RouteAttempt {
     pub subscription_id: String,
     pub virtual_model: String,
     #[serde(default)]
+    pub upstream_model: Option<String>,
+    #[serde(default)]
     pub success: Option<bool>,
 }
 
