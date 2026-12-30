@@ -401,7 +401,7 @@ function Hop({ vm, index, mode, target, sub, kind, now }: {
   now: number;
 }) {
   const { t } = useT();
-  const flash = useRouteFlashState(vm, target.subscription_id);
+  const flash = useRouteFlashState(vm, target.subscription_id, target.upstream_model_id);
   const down = kind !== "ok";
   return (
     <li className={`cvm-hop${index === 0 ? " first" : ""}${down ? " down" : ""}${flash ? ` route-flash-${flash.kind}` : ""}`}>

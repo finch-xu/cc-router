@@ -24,7 +24,7 @@ export function CustomModelMappings() {
           </tr></thead>
           <tbody>{models.data.flatMap((model) => model.targets.length
             ? model.targets.map((target) => (
-              <ModelMappingRow key={model.name + "/" + target.subscription_id} name={model.name}
+              <ModelMappingRow key={JSON.stringify([model.name, target.subscription_id, target.upstream_model_id])} name={model.name}
                 subscriptionId={target.subscription_id} subscriptionName={byId.get(target.subscription_id)}
                 upstream={target.upstream_model_id} />
             ))
@@ -43,7 +43,7 @@ function ModelMappingRow({ name, subscriptionId, subscriptionName, upstream }: {
   subscriptionName?: string;
   upstream: string;
 }) {
-  const flash = useRouteFlashState(name, subscriptionId);
+  const flash = useRouteFlashState(name, subscriptionId, upstream);
   const background = flash?.kind === "success" ? "var(--ok-bg)"
     : flash?.kind === "error" ? "var(--err-bg)"
     : flash?.kind === "attempt" ? "var(--accent-bg)" : undefined;
