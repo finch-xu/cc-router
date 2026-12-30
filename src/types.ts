@@ -1282,6 +1282,8 @@ export interface QuotaReachedPayload {
 export interface RouteAttemptStartedEvent {
   subscription_id: string;
   virtual_model: CustomVirtualModelName;
+  /** 自定义模型的配置绑定; 内置模型及旧后端可能不带此字段 */
+  upstream_model?: string | null;
   /** 客户端识别结果; 未识别为 null (老后端没有这个字段) */
   client_tool?: string | null;
   purpose?: PurposeKind;
@@ -1352,6 +1354,7 @@ export type LiveRequest = RequestSummary;
 export interface RouteAttemptFinishedEvent {
   subscription_id: string;
   virtual_model: CustomVirtualModelName;
+  upstream_model?: string | null;
   success: boolean;
 }
 
