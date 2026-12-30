@@ -19,7 +19,8 @@
     "check:live-kpis": "node scripts/check-live-kpis.mjs",
     "check:plugins": "node scripts/check-plugins.mjs",
     "check:monitor-js": "node --test \"src-tauri/src/session_monitor/js/*.test.mjs\"",
-    "check:live-routing": "node scripts/check-live-routing.mjs"
+    "check:live-routing": "node scripts/check-live-routing.mjs",
+    "check:route-flash": "node scripts/check-route-flash.mjs"
   },
   "dependencies": {
     "@codemirror/lang-json": "^6.0.2",
