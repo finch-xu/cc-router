@@ -17,6 +17,6 @@ path = "src/bin/ccr-plugin-check.rs"
 jsonschema = { version = "0.60.2", default-features = false }
 once_cell = "1.21.4"
 regex = "1.13.2"
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = { version = "1.0.154", features = ["preserve_order"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
 serde_yaml = "0.9.34"
