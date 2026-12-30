@@ -7,26 +7,27 @@ import type {
   CustomVirtualModelName,
 } from "@/types";
 
-// (vm, subId) → 当前 flash 状态。token 单调递增, 用作组件 React key 触发动画 restart。
-type FlashEntry = { kind: RouteFlashKind; token: number };
+// (vm, subId, upstreamModel) → 当前 flash 状态。token 单调递增, 用作组件 React key 触发动画 restart。
+type FlashEntry = { kind: RouteFlashKind; token: number; subscriptionId: string };
 
 const FLASH_DURATION_MS = 600;
 const FLASHES = new Map<string, FlashEntry>();
 const SUBSCRIBERS = new Set<() => void>();
 let TOKEN_COUNTER = 0;
 
-function flashKey(vm: CustomVirtualModelName, subId: string) {
-  return `${vm}::${subId}`;
+function flashKey(vm: CustomVirtualModelName, subId: string, upstreamModel?: string | null) {
+  return JSON.stringify([vm, subId, upstreamModel ?? null]);
 }
 
 function notify() {
   SUBSCRIBERS.forEach((fn) => fn());
 }
 
-function setFlash(key: string, kind: RouteFlashKind) {
+function setFlash(payload: RouteAttemptStartedEvent, kind: RouteFlashKind) {
+  const key = flashKey(payload.virtual_model, payload.subscription_id, payload.upstream_model);
   TOKEN_COUNTER += 1;
   const myToken = TOKEN_COUNTER;
-  FLASHES.set(key, { kind, token: myToken });
+  FLASHES.set(key, { kind, token: myToken, subscriptionId: payload.subscription_id });
   notify();
   setTimeout(() => {
     const cur = FLASHES.get(key);
@@ -51,11 +52,11 @@ async function installListener() {
   listenerInstalled = true;
   try {
     await runtime.listen<RouteAttemptStartedEvent>("route_attempt_started", (e) => {
-      setFlash(flashKey(e.payload.virtual_model, e.payload.subscription_id), "attempt");
+      setFlash(e.payload, "attempt");
     });
     await runtime.listen<RouteAttemptFinishedEvent>("route_attempt_finished", (e) => {
       setFlash(
-        flashKey(e.payload.virtual_model, e.payload.subscription_id),
+        e.payload,
         e.payload.success ? "success" : "error",
       );
     });
@@ -71,15 +72,21 @@ export function useRouteFlashListener() {
   }, []);
 }
 
-/** 组件读取自身 (vm, subId) 的当前 flash 状态。无 flash 时返回 undefined。 */
+/** 按绑定读取 flash; 旧后端未带上游模型时兼容订阅级 flash。无 flash 时返回 undefined。 */
 export function useRouteFlashState(
   vm: CustomVirtualModelName,
   subId: string,
+  upstreamModel?: string | null,
 ): FlashEntry | undefined {
-  const key = flashKey(vm, subId);
+  const key = flashKey(vm, subId, upstreamModel);
+  const legacyKey = flashKey(vm, subId);
   return useSyncExternalStore(
     subscribe,
-    () => FLASHES.get(key),
+    () => {
+      const exact = FLASHES.get(key);
+      const legacy = FLASHES.get(legacyKey);
+      return !exact || (legacy && legacy.token > exact.token) ? legacy : exact;
+    },
     () => undefined,
   );
 }
@@ -98,9 +105,8 @@ export function useAnyRouteFlashState(subIds: string[]): FlashEntry | undefined 
     if (!joined) return undefined;
     const wanted = new Set(joined.split("|"));
     let latest: FlashEntry | undefined;
-    for (const [key, entry] of FLASHES) {
-      const sep = key.indexOf("::");
-      if (sep < 0 || !wanted.has(key.slice(sep + 2))) continue;
+    for (const entry of FLASHES.values()) {
+      if (!wanted.has(entry.subscriptionId)) continue;
       if (!latest || entry.token > latest.token) latest = entry;
     }
     return latest;
