@@ -501,13 +501,13 @@ pub async fn fulfill_api(
                 match build_request_body(api, &params, q, None, &shape.allowed_domains) {
                     Err(e) => (Err(e), None, None, Some(row)),
                     Ok(req) => {
-                        emit_attempt_started(state, row.id, vm_name.clone(), ctx);
+                        emit_attempt_started(state, row.id, vm_name.clone(), None, ctx);
                         let sent = call_api(state, api, &row, &req, shape, result_limit(plugin, api), &mut capture, ctx.log_headers).await;
                         let outcome = match sent.outcome {
                             Outcome::Hits(h) => Ok(h),
                             Outcome::Failed(e) => Err(e),
                         };
-                        emit_attempt_finished(state, row.id, vm_name.clone(), outcome.is_ok());
+                        emit_attempt_finished(state, row.id, vm_name.clone(), None, outcome.is_ok());
                         (outcome, sent.http_status, sent.error_body, Some(row))
                     }
                 }

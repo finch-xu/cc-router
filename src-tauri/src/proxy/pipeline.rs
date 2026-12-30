@@ -153,12 +153,16 @@ pub(crate) fn truncate_body(text: &str, limit: usize) -> String {
 pub(crate) fn route_attempt_payload(
     sub_id: Uuid,
     vm_name: VirtualModelName,
+    upstream_model: Option<&str>,
     success: Option<bool>,
 ) -> serde_json::Value {
     let mut payload = serde_json::json!({
         "subscription_id": sub_id.to_string(),
         "virtual_model": vm_name.as_str(),
     });
+    if let Some(upstream_model) = upstream_model {
+        payload["upstream_model"] = serde_json::Value::String(upstream_model.to_string());
+    }
     if let Some(success) = success {
         payload["success"] = serde_json::Value::Bool(success);
     }
@@ -167,17 +171,17 @@ pub(crate) fn route_attempt_payload(
 
 /// 开始事件额外带客户端与用途, 实时路由页据此让粒子从对应客户端出发、区分后台任务。
 /// 结束事件不带: 页面以 `live_request` (请求日志条目) 作为完成信号, 它有完整数据。
-pub(crate) fn emit_attempt_started(state: &AppState, sub_id: Uuid, vm_name: VirtualModelName, ctx: &ClientContext) {
-    let mut payload = route_attempt_payload(sub_id, vm_name, None);
+pub(crate) fn emit_attempt_started(state: &AppState, sub_id: Uuid, vm_name: VirtualModelName, upstream_model: Option<&str>, ctx: &ClientContext) {
+    let mut payload = route_attempt_payload(sub_id, vm_name, upstream_model, None);
     payload["client_tool"] = ctx.info.tool.map_or(serde_json::Value::Null, Into::into);
     payload["purpose"] = serde_json::to_value(ctx.tools.purpose.kind).unwrap_or_default();
     let _ = state.app_handle.emit("route_attempt_started", payload);
 }
 
-pub(crate) fn emit_attempt_finished(state: &AppState, sub_id: Uuid, vm_name: VirtualModelName, success: bool) {
+pub(crate) fn emit_attempt_finished(state: &AppState, sub_id: Uuid, vm_name: VirtualModelName, upstream_model: Option<&str>, success: bool) {
     let _ = state.app_handle.emit(
         "route_attempt_finished",
-        route_attempt_payload(sub_id, vm_name, Some(success)),
+        route_attempt_payload(sub_id, vm_name, upstream_model, Some(success)),
     );
 }
 
@@ -398,6 +402,8 @@ pub async fn dispatch(
 
     for (position, sub_id) in order.candidates().collect::<Vec<_>>() {
         let attempt_id = Uuid::new_v4();
+        // 路由高亮使用配置绑定, 不受协议翻译改写实际模型名影响。
+        let upstream_model = vm_config.upstream_at(position);
         let rt = {
             let subs_map = state.subscriptions.read().await;
             subs_map.get(&sub_id).cloned()
@@ -460,7 +466,7 @@ pub async fn dispatch(
             } else {
                 None
             };
-            let real_model = match vm_config.upstream_at(position).map(str::to_owned).or(slot_model) {
+            let real_model = match upstream_model.map(str::to_owned).or(slot_model) {
                 Some(m) => m,
                 None => fallback_override
                     .clone()
@@ -555,7 +561,7 @@ pub async fn dispatch(
                     .map(crate::proxy::session_key::derive_prompt_cache_key),
             };
 
-            emit_attempt_started(state, sub_id, vm_name.clone(), ctx);
+            emit_attempt_started(state, sub_id, vm_name.clone(), upstream_model, ctx);
             let mut upstream_capture = crate::proxy::header_log::UpstreamHeaderCapture::default();
             upstream_capture.dump = attempt_dump(state, attempt_id, client_bytes_cached.as_deref(), ctx, true);
             let dispatch_res = oauth_dispatch::dispatch_oauth_attempt(
@@ -582,7 +588,7 @@ pub async fn dispatch(
             let total_ms = start.elapsed().as_millis() as u64;
             match dispatch_res {
                 Ok(ok) => {
-                    emit_attempt_finished(state, sub_id, vm_name.clone(), true);
+                    emit_attempt_finished(state, sub_id, vm_name.clone(), upstream_model, true);
                     return Ok(oauth_dispatch::finalize_oauth_response(
                         ok,
                         vm_name.clone(),
@@ -604,7 +610,7 @@ pub async fn dispatch(
                     ));
                 }
                 Err(err) => {
-                    emit_attempt_finished(state, sub_id, vm_name.clone(), false);
+                    emit_attempt_finished(state, sub_id, vm_name.clone(), upstream_model, false);
                     let (event, retryable) = match &err {
                         OAuthDispatchError::Auth(_) => (state_machine::Event::HttpStatus(401), false),
                         OAuthDispatchError::Upstream { status, .. } => {
@@ -691,7 +697,7 @@ pub async fn dispatch(
             let effort_log = kiro_effort_log(&request_body);
             let mut kiro_body = request_body.clone();
             kiro_body["model"] = Value::String(real_model.clone());
-            emit_attempt_started(state, sub_id, vm_name.clone(), ctx);
+            emit_attempt_started(state, sub_id, vm_name.clone(), upstream_model, ctx);
             let mut upstream_capture = crate::proxy::header_log::UpstreamHeaderCapture::default();
             upstream_capture.dump = attempt_dump(state, attempt_id, client_bytes_cached.as_deref(), ctx, true);
             let dispatch_res = oauth_dispatch::dispatch_kiro_attempt(
@@ -716,7 +722,7 @@ pub async fn dispatch(
             let total_ms = start.elapsed().as_millis() as u64;
             match dispatch_res {
                 Ok(ok) => {
-                    emit_attempt_finished(state, sub_id, vm_name.clone(), true);
+                    emit_attempt_finished(state, sub_id, vm_name.clone(), upstream_model, true);
                     return Ok(oauth_dispatch::finalize_kiro_response(
                         ok,
                         vm_name.clone(),
@@ -738,7 +744,7 @@ pub async fn dispatch(
                     ));
                 }
                 Err(err) => {
-                    emit_attempt_finished(state, sub_id, vm_name.clone(), false);
+                    emit_attempt_finished(state, sub_id, vm_name.clone(), upstream_model, false);
                     let (event, retryable) = match &err {
                         OAuthDispatchError::Auth(_) => (state_machine::Event::HttpStatus(401), false),
                         OAuthDispatchError::Upstream { status, .. } => {
@@ -834,7 +840,7 @@ pub async fn dispatch(
                 include_thoughts: yaml_expose_reasoning,
             };
 
-            emit_attempt_started(state, sub_id, vm_name.clone(), ctx);
+            emit_attempt_started(state, sub_id, vm_name.clone(), upstream_model, ctx);
             let mut upstream_capture = crate::proxy::header_log::UpstreamHeaderCapture::default();
             upstream_capture.dump = attempt_dump(state, attempt_id, client_bytes_cached.as_deref(), ctx, true);
             let dispatch_res = gemini_dispatch::dispatch_gemini_attempt(
@@ -861,7 +867,7 @@ pub async fn dispatch(
             let total_ms = start.elapsed().as_millis() as u64;
             match dispatch_res {
                 Ok(ok) => {
-                    emit_attempt_finished(state, sub_id, vm_name.clone(), true);
+                    emit_attempt_finished(state, sub_id, vm_name.clone(), upstream_model, true);
                     return Ok(gemini_dispatch::finalize_gemini_response(
                         ok,
                         vm_name.clone(),
@@ -883,7 +889,7 @@ pub async fn dispatch(
                     ));
                 }
                 Err(err) => {
-                    emit_attempt_finished(state, sub_id, vm_name.clone(), false);
+                    emit_attempt_finished(state, sub_id, vm_name.clone(), upstream_model, false);
                     let (event, retryable) = match &err {
                         OAuthDispatchError::Auth(_) => (state_machine::Event::HttpStatus(401), false),
                         OAuthDispatchError::Upstream { status, .. } => {
@@ -987,7 +993,7 @@ pub async fn dispatch(
                 None
             };
 
-            emit_attempt_started(state, sub_id, vm_name.clone(), ctx);
+            emit_attempt_started(state, sub_id, vm_name.clone(), upstream_model, ctx);
             let mut upstream_capture = crate::proxy::header_log::UpstreamHeaderCapture::default();
             // 这条 dispatch 自己落客户端体与出站 / 响应体, 这里只补翻译前的入站体。
             let _ = attempt_dump(state, attempt_id, client_bytes_cached.as_deref(), ctx, false);
@@ -1017,7 +1023,7 @@ pub async fn dispatch(
             let total_ms = start.elapsed().as_millis() as u64;
             match dispatch_res {
                 Ok(ok) => {
-                    emit_attempt_finished(state, sub_id, vm_name.clone(), true);
+                    emit_attempt_finished(state, sub_id, vm_name.clone(), upstream_model, true);
                     return Ok(gemini_interactions_dispatch::finalize_gemini_interactions_response(
                         ok,
                         vm_name.clone(),
@@ -1040,7 +1046,7 @@ pub async fn dispatch(
                     ));
                 }
                 Err(err) => {
-                    emit_attempt_finished(state, sub_id, vm_name.clone(), false);
+                    emit_attempt_finished(state, sub_id, vm_name.clone(), upstream_model, false);
                     let (event, retryable) = match &err {
                         OAuthDispatchError::Auth(_) => (state_machine::Event::HttpStatus(401), false),
                         OAuthDispatchError::Upstream { status, .. } => {
@@ -1150,7 +1156,7 @@ pub async fn dispatch(
                     .map(crate::proxy::session_key::derive_prompt_cache_key),
             };
 
-            emit_attempt_started(state, sub_id, vm_name.clone(), ctx);
+            emit_attempt_started(state, sub_id, vm_name.clone(), upstream_model, ctx);
             let mut upstream_capture = crate::proxy::header_log::UpstreamHeaderCapture::default();
             upstream_capture.dump = attempt_dump(state, attempt_id, client_bytes_cached.as_deref(), ctx, true);
             let dispatch_res = openai_responses_dispatch::dispatch_openai_responses_attempt(
@@ -1176,7 +1182,7 @@ pub async fn dispatch(
             let total_ms = start.elapsed().as_millis() as u64;
             match dispatch_res {
                 Ok(ok) => {
-                    emit_attempt_finished(state, sub_id, vm_name.clone(), true);
+                    emit_attempt_finished(state, sub_id, vm_name.clone(), upstream_model, true);
                     return Ok(openai_responses_dispatch::finalize_openai_responses(
                         ok,
                         vm_name.clone(),
@@ -1198,7 +1204,7 @@ pub async fn dispatch(
                     ));
                 }
                 Err(err) => {
-                    emit_attempt_finished(state, sub_id, vm_name.clone(), false);
+                    emit_attempt_finished(state, sub_id, vm_name.clone(), upstream_model, false);
                     let (event, retryable) = match &err {
                         OAuthDispatchError::Auth(_) => (state_machine::Event::HttpStatus(401), false),
                         OAuthDispatchError::Upstream { status, .. } => {
@@ -1300,7 +1306,7 @@ pub async fn dispatch(
                 expose_reasoning: yaml_expose_reasoning,
             };
 
-            emit_attempt_started(state, sub_id, vm_name.clone(), ctx);
+            emit_attempt_started(state, sub_id, vm_name.clone(), upstream_model, ctx);
             let mut upstream_capture = crate::proxy::header_log::UpstreamHeaderCapture::default();
             upstream_capture.dump = attempt_dump(state, attempt_id, client_bytes_cached.as_deref(), ctx, true);
             let dispatch_res =
@@ -1327,7 +1333,7 @@ pub async fn dispatch(
             let total_ms = start.elapsed().as_millis() as u64;
             match dispatch_res {
                 Ok(ok) => {
-                    emit_attempt_finished(state, sub_id, vm_name.clone(), true);
+                    emit_attempt_finished(state, sub_id, vm_name.clone(), upstream_model, true);
                     return Ok(
                         openai_chat_completions_dispatch::finalize_openai_chat_completions(
                             ok,
@@ -1351,7 +1357,7 @@ pub async fn dispatch(
                     );
                 }
                 Err(err) => {
-                    emit_attempt_finished(state, sub_id, vm_name.clone(), false);
+                    emit_attempt_finished(state, sub_id, vm_name.clone(), upstream_model, false);
                     let (event, retryable) = match &err {
                         OAuthDispatchError::Auth(_) => {
                             (state_machine::Event::HttpStatus(401), false)
@@ -1528,7 +1534,7 @@ pub async fn dispatch(
             "forwarding to upstream"
         );
 
-        emit_attempt_started(state, sub_id, vm_name.clone(), ctx);
+        emit_attempt_started(state, sub_id, vm_name.clone(), upstream_model, ctx);
 
         let mut upstream_capture = crate::proxy::header_log::UpstreamHeaderCapture {
             request: crate::proxy::header_log::capture_tagged(
@@ -1565,7 +1571,7 @@ pub async fn dispatch(
                 body: resp_body,
                 body_text,
             }) => {
-                emit_attempt_finished(state, sub_id, vm_name.clone(), status.is_success());
+                emit_attempt_finished(state, sub_id, vm_name.clone(), upstream_model, status.is_success());
                 // 调试模式: dump 上游真实响应体. 优先 body_text(原始字节, 错误路径有),
                 // 其次 resp_body 序列化(成功路径 JSON Value).
                 if debug_mode {
@@ -1707,7 +1713,7 @@ pub async fn dispatch(
             }) => {
                 // 流式：若非 2xx 按非流式错误处理
                 if !status.is_success() {
-                    emit_attempt_finished(state, sub_id, vm_name.clone(), false);
+                    emit_attempt_finished(state, sub_id, vm_name.clone(), upstream_model, false);
                     let event = state_machine::Event::HttpStatus(status.as_u16());
                     let _ = state_machine::apply(
                         &state.db,
@@ -1747,7 +1753,7 @@ pub async fn dispatch(
                         // 仅对智谱按已知 1308 / 5h 文案判长冷却; 其他 provider 一律视为短期速率限制.
                         let is_quota_exhausted = provider_id == "zhipu"
                             && sse::classify_zhipu_sse_error(code.as_deref(), message.as_deref());
-                        emit_attempt_finished(state, sub_id, vm_name.clone(), false);
+                        emit_attempt_finished(state, sub_id, vm_name.clone(), upstream_model, false);
                         let _ = state_machine::apply(
                             &state.db,
                             &state.app_handle,
@@ -1820,7 +1826,7 @@ pub async fn dispatch(
                         continue;
                     }
                     sse::PeekResult::Network(e) => {
-                        emit_attempt_finished(state, sub_id, vm_name.clone(), false);
+                        emit_attempt_finished(state, sub_id, vm_name.clone(), upstream_model, false);
                         warn!(?e, "upstream stream error during lookahead");
                         let _ = state_machine::apply(
                             &state.db,
@@ -1877,7 +1883,7 @@ pub async fn dispatch(
                     sse::PeekResult::Malformed(bytes) => {
                         // 罕见: 上游返了 SSE Content-Type 但流首格式不对 / 提前结束.
                         // 保守: 标 NetworkError + retry 切下家, body_dump 留证.
-                        emit_attempt_finished(state, sub_id, vm_name.clone(), false);
+                        emit_attempt_finished(state, sub_id, vm_name.clone(), upstream_model, false);
                         warn!(
                             "stream first event malformed (len={}), retrying",
                             bytes.len()
@@ -1904,7 +1910,7 @@ pub async fn dispatch(
                         stream,
                         first_byte_at,
                     } => {
-                        emit_attempt_finished(state, sub_id, vm_name.clone(), true);
+                        emit_attempt_finished(state, sub_id, vm_name.clone(), upstream_model, true);
                         let _ = state_machine::apply(
                             &state.db,
                             &state.app_handle,
@@ -1958,7 +1964,7 @@ pub async fn dispatch(
                 }
             }
             Err(upstream::UpstreamError::Reqwest(e)) => {
-                emit_attempt_finished(state, sub_id, vm_name.clone(), false);
+                emit_attempt_finished(state, sub_id, vm_name.clone(), upstream_model, false);
                 warn!(?e, "upstream network error");
                 let _ = state_machine::apply(
                     &state.db,
